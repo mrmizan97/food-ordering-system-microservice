@@ -1,0 +1,128 @@
+{
+  "info": {
+    "name": "Food Ordering Microservices",
+    "description": "Global API collection. Each service is a top-level folder. Run requests top-to-bottom — Create User stashes the new id into {{userId}} for the follow-up requests.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "_postman_id": "f00d0rd3-r1ng-4001-aaaa-collectionroot"
+  },
+  "variable": [
+    { "key": "userServiceUrl", "value": "http://localhost:4001", "type": "string" },
+    { "key": "userId", "value": "", "type": "string" }
+  ],
+  "item": [
+    {
+      "name": "user-service",
+      "item": [
+        {
+          "name": "Health",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{userServiceUrl}}/health", "host": ["{{userServiceUrl}}"], "path": ["health"] }
+          }
+        },
+        {
+          "name": "Create user",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const res = pm.response.json();",
+                  "if (res && res.id) {",
+                  "  pm.collectionVariables.set('userId', res.id);",
+                  "  console.log('userId =', res.id);",
+                  "}",
+                  "pm.test('status 201', () => pm.response.to.have.status(201));",
+                  "pm.test('has id', () => pm.expect(res.id).to.be.a('string'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Mizan Rahman\",\n  \"email\": \"mizan@example.com\",\n  \"phone\": \"+8801711000000\",\n  \"role\": \"CUSTOMER\"\n}"
+            },
+            "url": { "raw": "{{userServiceUrl}}/users", "host": ["{{userServiceUrl}}"], "path": ["users"] }
+          }
+        },
+        {
+          "name": "List users",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{userServiceUrl}}/users", "host": ["{{userServiceUrl}}"], "path": ["users"] }
+          }
+        },
+        {
+          "name": "Get user by id",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{userServiceUrl}}/users/{{userId}}", "host": ["{{userServiceUrl}}"], "path": ["users", "{{userId}}"] }
+          }
+        },
+        {
+          "name": "Update user (patch)",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Mizan R.\",\n  \"role\": \"RESTAURANT_OWNER\"\n}"
+            },
+            "url": { "raw": "{{userServiceUrl}}/users/{{userId}}", "host": ["{{userServiceUrl}}"], "path": ["users", "{{userId}}"] }
+          }
+        },
+        {
+          "name": "Delete user",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": { "raw": "{{userServiceUrl}}/users/{{userId}}", "host": ["{{userServiceUrl}}"], "path": ["users", "{{userId}}"] }
+          }
+        },
+        {
+          "name": "Errors — duplicate email (expect 409)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Dup\",\n  \"email\": \"mizan@example.com\"\n}"
+            },
+            "url": { "raw": "{{userServiceUrl}}/users", "host": ["{{userServiceUrl}}"], "path": ["users"] }
+          }
+        },
+        {
+          "name": "Errors — bad payload (expect 400)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"\",\n  \"email\": \"not-an-email\"\n}"
+            },
+            "url": { "raw": "{{userServiceUrl}}/users", "host": ["{{userServiceUrl}}"], "path": ["users"] }
+          }
+        },
+        {
+          "name": "Errors — not found (expect 404)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{userServiceUrl}}/users/00000000-0000-0000-0000-000000000000",
+              "host": ["{{userServiceUrl}}"],
+              "path": ["users", "00000000-0000-0000-0000-000000000000"]
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

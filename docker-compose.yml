@@ -1,0 +1,99 @@
+# Dev/prod-like stack. Boot everything with: docker compose up --build
+# Host port mapping for Postgres uses 5433 so it does NOT clash with a local Postgres on 5432.
+# Inside the docker network, services still talk to it as `postgres:5432`.
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: foodrush-postgres
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: postgres
+    ports:
+      - "5433:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./infra/postgres/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  user-service:
+    build:
+      context: ./services/user-service
+    container_name: foodrush-user-service
+    environment:
+      PORT: 4001
+      NODE_ENV: production
+      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/foodrush_users?schema=public
+    ports:
+      - "4001:4001"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # Stubs for the rest of the planned services — uncomment as each one is implemented.
+  #
+  # restaurant-service:
+  #   build:
+  #     context: ./services/restaurant-service
+  #   environment:
+  #     PORT: 4002
+  #     NODE_ENV: production
+  #     DATABASE_URL: postgresql://postgres:postgres@postgres:5432/foodrush_restaurants?schema=public
+  #   ports:
+  #     - "4002:4002"
+  #   depends_on:
+  #     postgres:
+  #       condition: service_healthy
+  #   restart: unless-stopped
+  #
+  # order-service:
+  #   build:
+  #     context: ./services/order-service
+  #   environment:
+  #     PORT: 4003
+  #     NODE_ENV: production
+  #     DATABASE_URL: postgresql://postgres:postgres@postgres:5432/foodrush_orders?schema=public
+  #   ports:
+  #     - "4003:4003"
+  #   depends_on:
+  #     postgres:
+  #       condition: service_healthy
+  #   restart: unless-stopped
+  #
+  # payment-service:
+  #   build:
+  #     context: ./services/payment-service
+  #   environment:
+  #     PORT: 4004
+  #     NODE_ENV: production
+  #     DATABASE_URL: postgresql://postgres:postgres@postgres:5432/foodrush_payments?schema=public
+  #   ports:
+  #     - "4004:4004"
+  #   depends_on:
+  #     postgres:
+  #       condition: service_healthy
+  #   restart: unless-stopped
+  #
+  # notification-service:
+  #   build:
+  #     context: ./services/notification-service
+  #   environment:
+  #     PORT: 4005
+  #     NODE_ENV: production
+  #     DATABASE_URL: postgresql://postgres:postgres@postgres:5432/foodrush_notifications?schema=public
+  #   ports:
+  #     - "4005:4005"
+  #   depends_on:
+  #     postgres:
+  #       condition: service_healthy
+  #   restart: unless-stopped
+
+volumes:
+  pgdata:

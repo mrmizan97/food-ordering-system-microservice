@@ -1,0 +1,30 @@
+// Prisma schema for the user-service.
+// Each microservice owns its OWN database — this one owns users only.
+
+generator client {
+  provider      = "prisma-client-js"
+  // `native` for local dev (Windows/macOS), `linux-musl-openssl-3.0.x` for the alpine container.
+  binaryTargets = ["native", "linux-musl-openssl-3.0.x"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id        Int      @id @default(autoincrement())
+  name      String
+  email     String   @unique
+  phone     String?
+  role      Role     @default(CUSTOMER)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+enum Role {
+  CUSTOMER
+  RESTAURANT_OWNER
+  DELIVERY_AGENT
+  ADMIN
+}

@@ -1,0 +1,38 @@
+// Phase 3 — notification-service's reaction to events.
+//
+// Each event becomes one Notification row with:
+//   - type      = the event name (so we can group / count by kind)
+//   - recipient = where the message would actually go (email/phone)
+//   - payload   = the full event payload, so the UI / a future "send-real-email" worker
+//                 has everything it needs without re-querying other services
+//
+// We leave `sentAt` null — that's the "intent recorded, send not yet attempted" state.
+// A real worker (or a stubbed log-only sender) would flip sentAt later.
+import type { Prisma } from '@prisma/client'
+import { prisma } from '../config/db'
+import type { DomainEvent } from './contracts'
+
+/**
+ * For order.created we have a real recipient (the customer's email passed through from
+ * the order-service). For payment.succeeded / failed we don't — the event carries IDs
+ * only. We store the recipient as `order:<orderId>` so the row is still meaningful and
+ * a future sender can resolve the real recipient by looking up the order.
+ *
+ * This is a deliberate Phase 3 shortcut. Phase 5+ might let the notification-service
+ * look up the customer over HTTP, or the order-service might include the recipient on
+ * the payment events too.
+ */
+function recipientFor(event: DomainEvent): string {
+  if (event.type === 'order.created') return event.payload.recipient
+  return `order:${event.payload.orderId}`
+}
+
+export async function handleEvent(event: DomainEvent): Promise<void> {
+  await prisma.notification.create({
+    data: {
+      type: event.type,
+      recipient: recipientFor(event),
+      payload: event.payload as Prisma.InputJsonValue,
+    },
+  })
+}

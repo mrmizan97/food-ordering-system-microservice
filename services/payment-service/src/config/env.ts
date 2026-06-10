@@ -6,6 +6,8 @@ const schema = z.object({
   PORT: z.coerce.number().int().positive().default(4004),
   DATABASE_URL: z.string().url(),
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+  // Phase 3 — RabbitMQ. Optional: if absent, the consumer is not started (HTTP API stays up).
+  RABBITMQ_URL: z.string().url().optional(),
 })
 
 const parsed = schema.safeParse(process.env)

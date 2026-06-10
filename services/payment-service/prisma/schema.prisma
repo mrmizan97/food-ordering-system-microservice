@@ -1,0 +1,37 @@
+// Prisma schema for the payment-service.
+// Each microservice owns its OWN database — this one owns payments only.
+
+generator client {
+  provider      = "prisma-client-js"
+  // `native` for local dev (Windows/macOS), `linux-musl-openssl-3.0.x` for the alpine container.
+  binaryTargets = ["native", "linux-musl-openssl-3.0.x"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// `orderId` is a cross-service reference — the order lives in the order-service DB.
+// `amountCents` is integer cents, never floats (ARCHITECTURE.md §4).
+// `provider` is the (fake) gateway name — "fake", "stripe", etc.
+model Payment {
+  id          Int           @id @default(autoincrement())
+  orderId     Int
+  amountCents Int
+  status      PaymentStatus @default(PENDING)
+  provider    String        @default("fake")
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+
+  @@index([orderId])
+}
+
+// PENDING → SUCCEEDED|FAILED is the happy/sad path that drives the order saga
+// (ARCHITECTURE.md §5 + §6). REFUNDED is reachable post-SUCCEEDED.
+enum PaymentStatus {
+  PENDING
+  SUCCEEDED
+  FAILED
+  REFUNDED
+}

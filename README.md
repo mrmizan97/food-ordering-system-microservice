@@ -16,7 +16,9 @@ A learning project: a food-ordering system built as microservices, from raw fund
 
 Each service has its **own database** — services never share tables, only talk over HTTP/messaging.
 
-## Run the user-service (manual, local Postgres)
+## Run a service (manual, local Postgres)
+
+Each service follows the same pattern. Example for the user-service:
 
 ```bash
 cd services/user-service
@@ -28,7 +30,9 @@ npx prisma migrate dev --name init
 npm run dev
 ```
 
-Service runs at http://localhost:4001.
+Service runs at http://localhost:4001. The restaurant-service (4002) and order-service (4003) follow the same three steps in their own folders.
+
+> **Cross-service note (order-service):** order creation calls user-service + restaurant-service over HTTP, so both must be running before you POST `/orders`. The dependency URLs are set in `services/order-service/.env`.
 
 ## Run everything with Docker
 
@@ -40,10 +44,14 @@ docker compose up --build
 
 What boots:
 
-| Container             | Host port | Notes                                        |
-|-----------------------|-----------|----------------------------------------------|
-| `foodrush-postgres`   | 5433      | shared instance, one DB per service          |
-| `foodrush-user-service` | 4001    | runs `prisma migrate deploy` on start        |
+| Container                   | Host port | Notes                                        |
+|-----------------------------|-----------|----------------------------------------------|
+| `foodrush-postgres`         | 5433      | shared instance, one DB per service          |
+| `foodrush-user-service`     | 4001      | runs `prisma migrate deploy` on start        |
+| `foodrush-restaurant-service` | 4002    | runs `prisma migrate deploy` on start        |
+| `foodrush-order-service`    | 4003      | orchestrator — calls user + restaurant over HTTP at create time |
+| `foodrush-payment-service`  | 4004      | payments CRUD (event-consumer wiring lands with RabbitMQ in Phase 3) |
+| `foodrush-notification-service` | 4005  | notifications CRUD (event-consumer wiring lands with RabbitMQ in Phase 3) |
 
 > **One-time prerequisite — generate the initial migration.**
 > The container runs `prisma migrate deploy`, which only *replays* migrations from `services/user-service/prisma/migrations/`. That folder is empty in a fresh clone, so you must create the first migration ONCE on the host before the first `docker compose up`:

@@ -128,32 +128,52 @@ food-ordering-microservices/
 ├─ docs/
 │  └─ ARCHITECTURE.md          <- this file
 ├─ services/
-│  ├─ user-service/            <- Phase 0 (in progress)
-│  ├─ restaurant-service/      <- Phase 1
-│  ├─ order-service/           <- Phase 1
-│  ├─ payment-service/         <- Phase 3
-│  └─ notification-service/    <- Phase 3
-├─ gateway/                    <- Phase 5
-├─ docker-compose.yml          <- final phase
+│  ├─ user-service/            <- ✅ built (Phase 0)
+│  ├─ restaurant-service/      <- ✅ built (Phase 1)
+│  ├─ order-service/           <- ✅ built (Phase 1, sync HTTP to user + restaurant)
+│  ├─ payment-service/         <- ✅ built as CRUD; event wiring pending (Phase 3)
+│  └─ notification-service/    <- ✅ built as CRUD; event wiring pending (Phase 3)
+├─ gateway/                    <- ❌ not built (Phase 5)
+├─ infra/postgres/init/        <- per-service DB bootstrap on first compose up
+├─ postman/                    <- shared API collection (one folder per service)
+├─ docker-compose.yml          <- ✅ all 5 services wired (Phase 6)
 └─ README.md
 ```
 Each service is fully self-contained: its own `package.json`, `tsconfig.json`, `prisma/`, `.env`.
+All five services follow the **same layered shape** — `config/`, `middlewares/`, `routes/`, `controllers/`, `services/`, `schemas/`, `utils/`, `prisma/`, `test/` — with the same `/health` probe, Zod-validated bodies, `x-request-id` correlation, and a `Prisma` error-handler. Cloning user-service is the canonical way to add a new service.
 
 ---
 
 ## 9. Build roadmap
 
-| Phase | Deliverable | New concept learned |
-|---|---|---|
-| **0** | user-service (CRUD, Postgres, Prisma) | a single raw service, ORM, migrations |
-| **1** | restaurant-service + order-service; order calls user & restaurant over HTTP | service-to-service sync calls |
-| **2** | kill a dependency mid-order | timeouts, retries, circuit breaker (hand-built) |
-| **3** | RabbitMQ; `order.created` → payment, notification | async / event-driven messaging |
-| **4** | `payment.failed` → cancel order | saga, eventual consistency |
-| **5** | api-gateway, service discovery, correlation-id tracing, central logs | cross-cutting concerns |
-| **6** | Dockerfile per service + docker-compose | containerization |
+| Phase | Deliverable | New concept learned | Status |
+|---|---|---|---|
+| **0** | user-service (CRUD, Postgres, Prisma) | a single raw service, ORM, migrations | ✅ done |
+| **1** | restaurant-service + order-service; order calls user & restaurant over HTTP | service-to-service sync calls | ✅ done |
+| **2** | kill a dependency mid-order | timeouts, retries, circuit breaker (hand-built) | ⚠️ partial — timeouts only ([http.ts](../services/order-service/src/clients/http.ts)); retries + breaker pending |
+| **3** | RabbitMQ; `order.created` → payment, notification | async / event-driven messaging | ❌ not started — payment + notification exist as CRUD only; no broker, no publishers, no consumers |
+| **4** | `payment.failed` → cancel order | saga, eventual consistency | ❌ not started — state-machine substrate ready ([order-status.ts](../services/order-service/src/services/order-status.ts)) |
+| **5** | api-gateway, service discovery, correlation-id tracing, central logs | cross-cutting concerns | ⚠️ partial — correlation-id middleware + HTTP forwarding done; gateway / discovery / central logs pending |
+| **6** | Dockerfile per service + docker-compose | containerization | ✅ done (out of order) — every service has a `Dockerfile`, all 5 wired in `docker-compose.yml` |
 
-**Current position:** Phase 0 — user-service scaffolded; first API (Users CRUD) built and ready to run.
+**Current position:** Phases 0, 1, 6 complete · Phases 2 and 5 partial · Phases 3 and 4 not started.
+
+All five services pass their full test suites (100 tests total, prisma mocked — no DB needed):
+
+| Service | Port | Tests |
+|---|---|---|
+| user-service | 4001 | 15 |
+| restaurant-service | 4002 | 25 |
+| order-service | 4003 | 28 |
+| payment-service | 4004 | 17 |
+| notification-service | 4005 | 15 |
+
+### Next steps (in roadmap order)
+
+1. **Finish Phase 2** — extend `httpGetJson` in [order-service/src/clients/http.ts](../services/order-service/src/clients/http.ts) with exponential-backoff retries (only on `timeout` / `network`, never on 4xx) and a per-host circuit breaker (open after N consecutive failures, half-open after cooldown). Extend [orders.test.ts](../services/order-service/test/orders.test.ts) to assert retry counts and breaker-open behaviour.
+2. **Phase 3 — RabbitMQ wiring.** Add a `rabbitmq` container to `docker-compose.yml`. order-service publishes `order.created` after persisting; payment-service consumes it → creates a Payment row → mock-succeeds/fails → publishes `payment.succeeded|failed`; notification-service consumes all three events and writes Notification rows via its existing CRUD service layer.
+3. **Phase 4 — saga.** order-service consumes `payment.succeeded` → `updateStatus(CONFIRMED)`; consumes `payment.failed` → `updateStatus(CANCELLED)` (this last line is the compensation that makes it a saga). Publishes `order.confirmed` for the restaurant-notification flow (§5).
+4. **Phase 5 — api-gateway.** New `gateway/` service on port 4000 — raw reverse proxy (`/users/*` → user-service, etc.), seeds `x-request-id` when missing, reads route table from `services.json` (swap for a real registry later). Central logs start as `docker compose logs -f`, promotable to Loki/ELK.
 
 ---
 
@@ -161,4 +181,4 @@ Each service is fully self-contained: its own `package.json`, `tsconfig.json`, `
 
 - **Auth:** start with `role` only (no passwords/JWT) to keep Phase 0 simple, add real auth later? *(recommended)*
 - **Delivery:** model delivery as a `role` on User for now, or a separate delivery-service later?
-- **Notification DB:** start with console logs (no DB) and add a table only if needed? *(recommended)*
+- ~~**Notification DB:** start with console logs (no DB) and add a table only if needed?~~ → **decided:** went DB-backed from the start. The `foodrush_notifications` database holds a `Notification { id, type, recipient, payload, sentAt, … }` row per event so we can inspect "what was supposed to be sent" without grepping container logs. Fake send = leaving `sentAt` null until something marks it.

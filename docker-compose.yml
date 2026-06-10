@@ -37,63 +37,69 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
-  # Stubs for the rest of the planned services — uncomment as each one is implemented.
-  #
-  # restaurant-service:
-  #   build:
-  #     context: ./services/restaurant-service
-  #   environment:
-  #     PORT: 4002
-  #     NODE_ENV: production
-  #     DATABASE_URL: postgresql://postgres:postgres@postgres:5432/foodrush_restaurants?schema=public
-  #   ports:
-  #     - "4002:4002"
-  #   depends_on:
-  #     postgres:
-  #       condition: service_healthy
-  #   restart: unless-stopped
-  #
-  # order-service:
-  #   build:
-  #     context: ./services/order-service
-  #   environment:
-  #     PORT: 4003
-  #     NODE_ENV: production
-  #     DATABASE_URL: postgresql://postgres:postgres@postgres:5432/foodrush_orders?schema=public
-  #   ports:
-  #     - "4003:4003"
-  #   depends_on:
-  #     postgres:
-  #       condition: service_healthy
-  #   restart: unless-stopped
-  #
-  # payment-service:
-  #   build:
-  #     context: ./services/payment-service
-  #   environment:
-  #     PORT: 4004
-  #     NODE_ENV: production
-  #     DATABASE_URL: postgresql://postgres:postgres@postgres:5432/foodrush_payments?schema=public
-  #   ports:
-  #     - "4004:4004"
-  #   depends_on:
-  #     postgres:
-  #       condition: service_healthy
-  #   restart: unless-stopped
-  #
-  # notification-service:
-  #   build:
-  #     context: ./services/notification-service
-  #   environment:
-  #     PORT: 4005
-  #     NODE_ENV: production
-  #     DATABASE_URL: postgresql://postgres:postgres@postgres:5432/foodrush_notifications?schema=public
-  #   ports:
-  #     - "4005:4005"
-  #   depends_on:
-  #     postgres:
-  #       condition: service_healthy
-  #   restart: unless-stopped
+  restaurant-service:
+    build:
+      context: ./services/restaurant-service
+    container_name: foodrush-restaurant-service
+    environment:
+      PORT: 4002
+      NODE_ENV: production
+      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/foodrush_restaurants?schema=public
+    ports:
+      - "4002:4002"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
+  order-service:
+    build:
+      context: ./services/order-service
+    container_name: foodrush-order-service
+    environment:
+      PORT: 4003
+      NODE_ENV: production
+      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/foodrush_orders?schema=public
+      # Inside the docker network, services reach each other by their compose name.
+      USER_SERVICE_URL: http://user-service:4001
+      RESTAURANT_SERVICE_URL: http://restaurant-service:4002
+      HTTP_CLIENT_TIMEOUT_MS: 2000
+    ports:
+      - "4003:4003"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
+  payment-service:
+    build:
+      context: ./services/payment-service
+    container_name: foodrush-payment-service
+    environment:
+      PORT: 4004
+      NODE_ENV: production
+      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/foodrush_payments?schema=public
+    ports:
+      - "4004:4004"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
+  notification-service:
+    build:
+      context: ./services/notification-service
+    container_name: foodrush-notification-service
+    environment:
+      PORT: 4005
+      NODE_ENV: production
+      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/foodrush_notifications?schema=public
+    ports:
+      - "4005:4005"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
 
 volumes:
   pgdata:

@@ -15,6 +15,7 @@ import { UpstreamError } from '../clients/http'
 import { BadRequest, Conflict, NotFound, ServiceUnavailable } from '../utils/http-error'
 import { canTransition } from './order-status'
 import type { CreateOrderInput } from '../schemas/orders.schema'
+import { publish } from '../events/publisher'
 
 interface CreateOrderContext {
   requestId?: string
@@ -66,7 +67,7 @@ export const ordersService = {
 
       const totalCents = priced.reduce((sum, i) => sum + i.priceCentsSnapshot * i.quantity, 0)
 
-      return prisma.order.create({
+      const order = await prisma.order.create({
         data: {
           customerId: input.customerId,
           restaurantId: input.restaurantId,
@@ -75,6 +76,21 @@ export const ordersService = {
         },
         include: { items: true },
       })
+
+      // Phase 3 — tell the world an order exists. Payment + notification listen for this.
+      // publish() never throws — if RabbitMQ is down we log and move on; the order is safe.
+      publish({
+        type: 'order.created',
+        payload: {
+          orderId: order.id,
+          customerId: order.customerId,
+          restaurantId: order.restaurantId,
+          totalCents: order.totalCents,
+          recipient: customer.email,
+        },
+      })
+
+      return order
     } catch (err) {
       if (err instanceof UpstreamError) {
         // turn transport-layer failures into a 503 so the client can retry — the order

@@ -28,12 +28,17 @@ jest.mock('../src/clients/restaurant-service.client', () => ({
   },
 }))
 
+jest.mock('../src/events/publisher', () => ({
+  publish: jest.fn(),
+}))
+
 // import AFTER the mocks so the service picks up the mocked modules
 import { createApp } from '../src/app'
 import { prisma } from '../src/config/db'
 import { userServiceClient } from '../src/clients/user-service.client'
 import { restaurantServiceClient } from '../src/clients/restaurant-service.client'
 import { UpstreamError } from '../src/clients/http'
+import { publish } from '../src/events/publisher'
 
 const app = createApp()
 const mocked = prisma as unknown as {
@@ -50,6 +55,7 @@ const mockedRestaurant = restaurantServiceClient as unknown as {
   getRestaurant: jest.Mock
   getMenuItem: jest.Mock
 }
+const mockedPublish = publish as jest.Mock
 
 const sampleCustomer = {
   id: 1,
@@ -258,6 +264,36 @@ describe('POST /orders', () => {
     const passedData = mocked.order.create.mock.calls[0][0].data
     expect(passedData.totalCents).toBe(999 * 2 + 399 * 1)
     expect(passedData).not.toHaveProperty('total')
+  })
+
+  it('publishes order.created after the order is persisted (Phase 3)', async () => {
+    mockedUser.getUser.mockResolvedValueOnce(sampleCustomer)
+    mockedRestaurant.getRestaurant.mockResolvedValueOnce(sampleRestaurant)
+    mockedRestaurant.getMenuItem
+      .mockResolvedValueOnce(sampleMenuItemA)
+      .mockResolvedValueOnce(sampleMenuItemB)
+    mocked.order.create.mockResolvedValueOnce(sampleOrder)
+
+    const res = await request(app).post('/orders').send(validBody)
+    expect(res.status).toBe(201)
+    expect(mockedPublish).toHaveBeenCalledTimes(1)
+    expect(mockedPublish).toHaveBeenCalledWith({
+      type: 'order.created',
+      payload: {
+        orderId: sampleOrder.id,
+        customerId: sampleOrder.customerId,
+        restaurantId: sampleOrder.restaurantId,
+        totalCents: sampleOrder.totalCents,
+        recipient: sampleCustomer.email,
+      },
+    })
+  })
+
+  it('does NOT publish when the order creation fails (validation rejected upstream)', async () => {
+    mockedUser.getUser.mockResolvedValueOnce(null) // customer does not exist → BadRequest
+    await request(app).post('/orders').send(validBody)
+    expect(mocked.order.create).not.toHaveBeenCalled()
+    expect(mockedPublish).not.toHaveBeenCalled()
   })
 })
 

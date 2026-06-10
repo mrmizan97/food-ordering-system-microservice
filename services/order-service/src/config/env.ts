@@ -15,6 +15,8 @@ const schema = z.object({
   HTTP_RETRY_BASE_MS: z.coerce.number().int().positive().default(100),
   HTTP_BREAKER_THRESHOLD: z.coerce.number().int().positive().default(5),
   HTTP_BREAKER_COOLDOWN_MS: z.coerce.number().int().positive().default(30_000),
+  // Phase 3 — RabbitMQ. Optional: if absent, publishing is skipped (logged only).
+  RABBITMQ_URL: z.string().url().optional(),
 })
 
 const parsed = schema.safeParse(process.env)

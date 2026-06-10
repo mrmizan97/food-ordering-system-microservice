@@ -1,0 +1,52 @@
+// Prisma schema for the order-service.
+// Each microservice owns its OWN database — this one owns orders only.
+// customerId and restaurantId are foreign IDs into OTHER services' databases —
+// stored as plain ints with no FK constraint (services never share tables).
+
+generator client {
+  provider      = "prisma-client-js"
+  // `native` for local dev (Windows/macOS), `linux-musl-openssl-3.0.x` for the alpine container.
+  binaryTargets = ["native", "linux-musl-openssl-3.0.x"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Order {
+  id           Int         @id @default(autoincrement())
+  customerId   Int         // -> user-service User.id (no DB-level FK; services don't share tables)
+  restaurantId Int         // -> restaurant-service Restaurant.id
+  status       OrderStatus @default(PENDING)
+  totalCents   Int
+  items        OrderItem[]
+  createdAt    DateTime    @default(now())
+  updatedAt    DateTime    @updatedAt
+
+  @@index([customerId])
+  @@index([restaurantId])
+  @@index([status])
+}
+
+model OrderItem {
+  id                  Int    @id @default(autoincrement())
+  orderId             Int
+  order               Order  @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  menuItemId          Int    // -> restaurant-service MenuItem.id
+  nameSnapshot        String // captured at purchase time so later menu edits don't rewrite history
+  priceCentsSnapshot  Int
+  quantity            Int
+
+  @@index([orderId])
+}
+
+enum OrderStatus {
+  PENDING
+  AWAITING_PAYMENT
+  CONFIRMED
+  PREPARING
+  OUT_FOR_DELIVERY
+  DELIVERED
+  CANCELLED
+}

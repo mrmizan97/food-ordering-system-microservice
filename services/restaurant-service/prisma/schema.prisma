@@ -1,0 +1,42 @@
+// Prisma schema for the restaurant-service.
+// Each microservice owns its OWN database — this one owns restaurants + menu items.
+// `ownerId` is a cross-service reference into user-service.User.id — stored as a bare int,
+// NOT a foreign key, because the user row lives in a different database.
+
+generator client {
+  provider      = "prisma-client-js"
+  // `native` for local dev (Windows/macOS), `linux-musl-openssl-3.0.x` for the alpine container.
+  binaryTargets = ["native", "linux-musl-openssl-3.0.x"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Restaurant {
+  id        Int        @id @default(autoincrement())
+  ownerId   Int
+  name      String
+  address   String
+  isOpen    Boolean    @default(true)
+  createdAt DateTime   @default(now())
+  updatedAt DateTime   @updatedAt
+  menuItems MenuItem[]
+
+  @@index([ownerId])
+}
+
+model MenuItem {
+  id           Int        @id @default(autoincrement())
+  restaurantId Int
+  name         String
+  description  String?
+  priceCents   Int
+  isAvailable  Boolean    @default(true)
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+  restaurant   Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+
+  @@index([restaurantId])
+}

@@ -155,8 +155,9 @@ All five services follow the **same layered shape** — `config/`, `middlewares/
 | **4** | `payment.failed` → cancel order | saga, eventual consistency | ❌ not started — state-machine substrate ready ([order-status.ts](../services/order-service/src/services/order-status.ts)) |
 | **5** | api-gateway, service discovery, correlation-id tracing, central logs | cross-cutting concerns | ⚠️ partial — correlation-id middleware + HTTP forwarding done; gateway / discovery / central logs pending |
 | **6** | Dockerfile per service + docker-compose | containerization | ✅ done (out of order) — every service has a `Dockerfile`, all 5 wired in `docker-compose.yml` |
+| **7** | passwords, JWT, gateway-verified identity headers | authn/authz, edge security | ❌ not started — currently every endpoint is unauthenticated; lands on top of the Phase 5 gateway |
 
-**Current position:** Phases 0, 1, 2, 6 complete · Phase 5 partial · Phases 3 and 4 not started.
+**Current position:** Phases 0, 1, 2, 6 complete · Phase 5 partial · Phases 3, 4, 7 not started.
 
 All five services pass their full test suites (125 tests total, prisma mocked — no DB needed):
 
@@ -173,11 +174,12 @@ All five services pass their full test suites (125 tests total, prisma mocked �
 1. **Phase 3 — RabbitMQ wiring.** Add a `rabbitmq` container to `docker-compose.yml`. order-service publishes `order.created` after persisting; payment-service consumes it → creates a Payment row → mock-succeeds/fails → publishes `payment.succeeded|failed`; notification-service consumes all three events and writes Notification rows via its existing CRUD service layer.
 2. **Phase 4 — saga.** order-service consumes `payment.succeeded` → `updateStatus(CONFIRMED)`; consumes `payment.failed` → `updateStatus(CANCELLED)` (this last line is the compensation that makes it a saga). Publishes `order.confirmed` for the restaurant-notification flow (§5).
 3. **Phase 5 — api-gateway.** New `gateway/` service on port 4000 — raw reverse proxy (`/users/*` → user-service, etc.), seeds `x-request-id` when missing, reads route table from `services.json` (swap for a real registry later). Central logs start as `docker compose logs -f`, promotable to Loki/ELK.
+4. **Phase 7 — authentication.** user-service grows a `passwordHash` column and `POST /auth/register` + `POST /auth/login` endpoints that issue a JWT signed with a shared secret. The api-gateway (Phase 5) verifies the JWT once at the edge, then forwards `x-user-id` + `x-user-role` headers downstream. Downstream services trust those headers because the gateway is the only ingress — no service is reachable directly from outside the compose network. Replaces today's "anyone on `localhost` can call anything" model.
 
 ---
 
 ## 10. Open decisions
 
-- **Auth:** start with `role` only (no passwords/JWT) to keep Phase 0 simple, add real auth later? *(recommended)*
+- ~~**Auth:** start with `role` only (no passwords/JWT) to keep Phase 0 simple, add real auth later?~~ → **decided:** promoted to its own slot — Phase 7 in §9. Today's services rely on a `role` field but are otherwise unauthenticated; real passwords + JWT + gateway-verified identity headers land after the api-gateway exists.
 - **Delivery:** model delivery as a `role` on User for now, or a separate delivery-service later?
 - ~~**Notification DB:** start with console logs (no DB) and add a table only if needed?~~ → **decided:** went DB-backed from the start. The `foodrush_notifications` database holds a `Notification { id, type, recipient, payload, sentAt, … }` row per event so we can inspect "what was supposed to be sent" without grepping container logs. Fake send = leaving `sentAt` null until something marks it.

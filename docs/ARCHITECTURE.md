@@ -151,30 +151,29 @@ All five services follow the **same layered shape** — `config/`, `middlewares/
 | **0** | user-service (CRUD, Postgres, Prisma) | a single raw service, ORM, migrations | ✅ done |
 | **1** | restaurant-service + order-service; order calls user & restaurant over HTTP | service-to-service sync calls | ✅ done |
 | **2** | kill a dependency mid-order | timeouts, retries, circuit breaker (hand-built) | ✅ done — timeouts + exponential-backoff-with-jitter retries ([retry.ts](../services/order-service/src/clients/retry.ts)) + per-host 3-state circuit breaker ([circuit-breaker.ts](../services/order-service/src/clients/circuit-breaker.ts)), composed in [http.ts](../services/order-service/src/clients/http.ts) |
-| **3** | RabbitMQ; `order.created` → payment, notification | async / event-driven messaging | ❌ not started — payment + notification exist as CRUD only; no broker, no publishers, no consumers |
+| **3** | RabbitMQ; `order.created` → payment, notification | async / event-driven messaging | ✅ done — `rabbitmq` container + topic exchange `foodrush.events`; order-service publishes on create ([publisher.ts](../services/order-service/src/events/publisher.ts)); payment-service consumes `order.created` → mock charge → publishes `payment.succeeded|failed` ([handlers.ts](../services/payment-service/src/events/handlers.ts)); notification-service consumes all three events into rows ([handlers.ts](../services/notification-service/src/events/handlers.ts)) |
 | **4** | `payment.failed` → cancel order | saga, eventual consistency | ❌ not started — state-machine substrate ready ([order-status.ts](../services/order-service/src/services/order-status.ts)) |
 | **5** | api-gateway, service discovery, correlation-id tracing, central logs | cross-cutting concerns | ⚠️ partial — correlation-id middleware + HTTP forwarding done; gateway / discovery / central logs pending |
 | **6** | Dockerfile per service + docker-compose | containerization | ✅ done (out of order) — every service has a `Dockerfile`, all 5 wired in `docker-compose.yml` |
 | **7** | passwords, JWT, gateway-verified identity headers | authn/authz, edge security | ❌ not started — currently every endpoint is unauthenticated; lands on top of the Phase 5 gateway |
 
-**Current position:** Phases 0, 1, 2, 6 complete · Phase 5 partial · Phases 3, 4, 7 not started.
+**Current position:** Phases 0, 1, 2, 3, 6 complete · Phase 5 partial · Phases 4, 7 not started.
 
-All five services pass their full test suites (125 tests total, prisma mocked — no DB needed):
+All five services pass their full test suites (135 tests total, prisma + amqplib mocked — no DB or broker needed):
 
 | Service | Port | Tests |
 |---|---|---|
 | user-service | 4001 | 15 |
 | restaurant-service | 4002 | 25 |
-| order-service | 4003 | 53 (28 orders + 5 retry + 7 breaker + 13 http composition) |
-| payment-service | 4004 | 17 |
-| notification-service | 4005 | 15 |
+| order-service | 4003 | 55 (28 orders + 5 retry + 7 breaker + 13 http composition + 2 publish) |
+| payment-service | 4004 | 21 (17 crud + 4 event handler) |
+| notification-service | 4005 | 19 (15 crud + 4 event handler) |
 
 ### Next steps (in roadmap order)
 
-1. **Phase 3 — RabbitMQ wiring.** Add a `rabbitmq` container to `docker-compose.yml`. order-service publishes `order.created` after persisting; payment-service consumes it → creates a Payment row → mock-succeeds/fails → publishes `payment.succeeded|failed`; notification-service consumes all three events and writes Notification rows via its existing CRUD service layer.
-2. **Phase 4 — saga.** order-service consumes `payment.succeeded` → `updateStatus(CONFIRMED)`; consumes `payment.failed` → `updateStatus(CANCELLED)` (this last line is the compensation that makes it a saga). Publishes `order.confirmed` for the restaurant-notification flow (§5).
-3. **Phase 5 — api-gateway.** New `gateway/` service on port 4000 — raw reverse proxy (`/users/*` → user-service, etc.), seeds `x-request-id` when missing, reads route table from `services.json` (swap for a real registry later). Central logs start as `docker compose logs -f`, promotable to Loki/ELK.
-4. **Phase 7 — authentication.** user-service grows a `passwordHash` column and `POST /auth/register` + `POST /auth/login` endpoints that issue a JWT signed with a shared secret. The api-gateway (Phase 5) verifies the JWT once at the edge, then forwards `x-user-id` + `x-user-role` headers downstream. Downstream services trust those headers because the gateway is the only ingress — no service is reachable directly from outside the compose network. Replaces today's "anyone on `localhost` can call anything" model.
+1. **Phase 4 — saga.** order-service consumes `payment.succeeded` → `updateStatus(CONFIRMED)`; consumes `payment.failed` → `updateStatus(CANCELLED)` (this last line is the compensation that makes it a saga). Publishes `order.confirmed` for the restaurant-notification flow (§5).
+2. **Phase 5 — api-gateway.** New `gateway/` service on port 4000 — raw reverse proxy (`/users/*` → user-service, etc.), seeds `x-request-id` when missing, reads route table from `services.json` (swap for a real registry later). Central logs start as `docker compose logs -f`, promotable to Loki/ELK.
+3. **Phase 7 — authentication.** user-service grows a `passwordHash` column and `POST /auth/register` + `POST /auth/login` endpoints that issue a JWT signed with a shared secret. The api-gateway (Phase 5) verifies the JWT once at the edge, then forwards `x-user-id` + `x-user-role` headers downstream. Downstream services trust those headers because the gateway is the only ingress — no service is reachable directly from outside the compose network. Replaces today's "anyone on `localhost` can call anything" model.
 
 ---
 

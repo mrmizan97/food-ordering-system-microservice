@@ -1,0 +1,26 @@
+// Prisma schema for the notification-service.
+// Each microservice owns its OWN database — this one owns notifications only.
+
+generator client {
+  provider      = "prisma-client-js"
+  // `native` for local dev (Windows/macOS), `linux-musl-openssl-3.0.x` for the alpine container.
+  binaryTargets = ["native", "linux-musl-openssl-3.0.x"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// `type` is the event/notification kind (e.g. "order.created", "payment.succeeded") — see ARCHITECTURE.md §5.
+// `recipient` is the channel target (email/phone). `payload` holds the event data we'd render into a real message.
+// `sentAt` is null until the (fake) email/SMS dispatch happens — keeping it nullable lets us record intent vs. delivery.
+model Notification {
+  id        Int       @id @default(autoincrement())
+  type      String
+  recipient String
+  payload   Json      @default("{}")
+  sentAt    DateTime?
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+}

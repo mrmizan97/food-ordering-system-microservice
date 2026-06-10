@@ -10,6 +10,11 @@ const schema = z.object({
   USER_SERVICE_URL: z.string().url(),
   RESTAURANT_SERVICE_URL: z.string().url(),
   HTTP_CLIENT_TIMEOUT_MS: z.coerce.number().int().positive().default(2000),
+  // Phase 2 resilience knobs (see docs/ARCHITECTURE.md §9)
+  HTTP_RETRY_MAX_ATTEMPTS: z.coerce.number().int().positive().default(3),
+  HTTP_RETRY_BASE_MS: z.coerce.number().int().positive().default(100),
+  HTTP_BREAKER_THRESHOLD: z.coerce.number().int().positive().default(5),
+  HTTP_BREAKER_COOLDOWN_MS: z.coerce.number().int().positive().default(30_000),
 })
 
 const parsed = schema.safeParse(process.env)

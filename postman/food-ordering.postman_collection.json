@@ -7,7 +7,16 @@
   },
   "variable": [
     { "key": "userServiceUrl", "value": "http://localhost:4001", "type": "string" },
-    { "key": "userId", "value": "", "type": "string" }
+    { "key": "userId", "value": "", "type": "string" },
+    { "key": "restaurantServiceUrl", "value": "http://localhost:4002", "type": "string" },
+    { "key": "restaurantId", "value": "", "type": "string" },
+    { "key": "menuItemId", "value": "", "type": "string" },
+    { "key": "orderServiceUrl", "value": "http://localhost:4003", "type": "string" },
+    { "key": "orderId", "value": "", "type": "string" },
+    { "key": "paymentServiceUrl", "value": "http://localhost:4004", "type": "string" },
+    { "key": "paymentId", "value": "", "type": "string" },
+    { "key": "notificationServiceUrl", "value": "http://localhost:4005", "type": "string" },
+    { "key": "notificationId", "value": "", "type": "string" }
   ],
   "item": [
     {
@@ -120,6 +129,526 @@
               "host": ["{{userServiceUrl}}"],
               "path": ["users", "00000000-0000-0000-0000-000000000000"]
             }
+          }
+        }
+      ]
+    },
+    {
+      "name": "restaurant-service",
+      "item": [
+        {
+          "name": "Health",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{restaurantServiceUrl}}/health", "host": ["{{restaurantServiceUrl}}"], "path": ["health"] }
+          }
+        },
+        {
+          "name": "Create restaurant",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const res = pm.response.json();",
+                  "if (res && res.id) {",
+                  "  pm.collectionVariables.set('restaurantId', res.id);",
+                  "  console.log('restaurantId =', res.id);",
+                  "}",
+                  "pm.test('status 201', () => pm.response.to.have.status(201));",
+                  "pm.test('has id', () => pm.expect(res.id).to.be.a('number'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"ownerId\": 1,\n  \"name\": \"Pizza Place\",\n  \"address\": \"1 Main St\",\n  \"isOpen\": true\n}"
+            },
+            "url": { "raw": "{{restaurantServiceUrl}}/restaurants", "host": ["{{restaurantServiceUrl}}"], "path": ["restaurants"] }
+          }
+        },
+        {
+          "name": "List restaurants",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{restaurantServiceUrl}}/restaurants", "host": ["{{restaurantServiceUrl}}"], "path": ["restaurants"] }
+          }
+        },
+        {
+          "name": "Get restaurant by id",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{restaurantServiceUrl}}/restaurants/{{restaurantId}}", "host": ["{{restaurantServiceUrl}}"], "path": ["restaurants", "{{restaurantId}}"] }
+          }
+        },
+        {
+          "name": "Update restaurant (patch)",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Pizza Place — Downtown\",\n  \"isOpen\": false\n}"
+            },
+            "url": { "raw": "{{restaurantServiceUrl}}/restaurants/{{restaurantId}}", "host": ["{{restaurantServiceUrl}}"], "path": ["restaurants", "{{restaurantId}}"] }
+          }
+        },
+        {
+          "name": "Create menu item (under restaurant)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const res = pm.response.json();",
+                  "if (res && res.id) {",
+                  "  pm.collectionVariables.set('menuItemId', res.id);",
+                  "  console.log('menuItemId =', res.id);",
+                  "}",
+                  "pm.test('status 201', () => pm.response.to.have.status(201));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Margherita\",\n  \"description\": \"Tomato, mozzarella, basil\",\n  \"priceCents\": 1299,\n  \"isAvailable\": true\n}"
+            },
+            "url": {
+              "raw": "{{restaurantServiceUrl}}/restaurants/{{restaurantId}}/menu-items",
+              "host": ["{{restaurantServiceUrl}}"],
+              "path": ["restaurants", "{{restaurantId}}", "menu-items"]
+            }
+          }
+        },
+        {
+          "name": "List menu items for restaurant",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{restaurantServiceUrl}}/restaurants/{{restaurantId}}/menu-items",
+              "host": ["{{restaurantServiceUrl}}"],
+              "path": ["restaurants", "{{restaurantId}}", "menu-items"]
+            }
+          }
+        },
+        {
+          "name": "Get menu item by id",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{restaurantServiceUrl}}/menu-items/{{menuItemId}}", "host": ["{{restaurantServiceUrl}}"], "path": ["menu-items", "{{menuItemId}}"] }
+          }
+        },
+        {
+          "name": "Update menu item (patch)",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"priceCents\": 1499,\n  \"isAvailable\": false\n}"
+            },
+            "url": { "raw": "{{restaurantServiceUrl}}/menu-items/{{menuItemId}}", "host": ["{{restaurantServiceUrl}}"], "path": ["menu-items", "{{menuItemId}}"] }
+          }
+        },
+        {
+          "name": "Delete menu item",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": { "raw": "{{restaurantServiceUrl}}/menu-items/{{menuItemId}}", "host": ["{{restaurantServiceUrl}}"], "path": ["menu-items", "{{menuItemId}}"] }
+          }
+        },
+        {
+          "name": "Delete restaurant",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": { "raw": "{{restaurantServiceUrl}}/restaurants/{{restaurantId}}", "host": ["{{restaurantServiceUrl}}"], "path": ["restaurants", "{{restaurantId}}"] }
+          }
+        },
+        {
+          "name": "Errors — bad payload (expect 400)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"ownerId\": -1,\n  \"name\": \"\",\n  \"address\": \"\"\n}"
+            },
+            "url": { "raw": "{{restaurantServiceUrl}}/restaurants", "host": ["{{restaurantServiceUrl}}"], "path": ["restaurants"] }
+          }
+        },
+        {
+          "name": "Errors — not found (expect 404)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{restaurantServiceUrl}}/restaurants/9999999", "host": ["{{restaurantServiceUrl}}"], "path": ["restaurants", "9999999"] }
+          }
+        }
+      ]
+    },
+    {
+      "name": "order-service",
+      "item": [
+        {
+          "name": "Health",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{orderServiceUrl}}/health", "host": ["{{orderServiceUrl}}"], "path": ["health"] }
+          }
+        },
+        {
+          "name": "Create order",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const res = pm.response.json();",
+                  "if (res && res.id) {",
+                  "  pm.collectionVariables.set('orderId', res.id);",
+                  "  console.log('orderId =', res.id);",
+                  "}",
+                  "pm.test('status 201', () => pm.response.to.have.status(201));",
+                  "pm.test('has id', () => pm.expect(res.id).to.be.a('number'));",
+                  "pm.test('totalCents matches snapshotted item prices', () => {",
+                  "  const sum = (res.items || []).reduce((s, i) => s + i.priceCentsSnapshot * i.quantity, 0);",
+                  "  pm.expect(res.totalCents).to.equal(sum);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"customerId\": {{userId}},\n  \"restaurantId\": {{restaurantId}},\n  \"items\": [\n    { \"menuItemId\": {{menuItemId}}, \"quantity\": 2 }\n  ]\n}"
+            },
+            "url": { "raw": "{{orderServiceUrl}}/orders", "host": ["{{orderServiceUrl}}"], "path": ["orders"] }
+          }
+        },
+        {
+          "name": "List orders",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{orderServiceUrl}}/orders", "host": ["{{orderServiceUrl}}"], "path": ["orders"] }
+          }
+        },
+        {
+          "name": "List orders — filter by customerId",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{orderServiceUrl}}/orders?customerId={{userId}}",
+              "host": ["{{orderServiceUrl}}"],
+              "path": ["orders"],
+              "query": [{ "key": "customerId", "value": "{{userId}}" }]
+            }
+          }
+        },
+        {
+          "name": "Get order by id",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{orderServiceUrl}}/orders/{{orderId}}", "host": ["{{orderServiceUrl}}"], "path": ["orders", "{{orderId}}"] }
+          }
+        },
+        {
+          "name": "Advance status — PENDING -> AWAITING_PAYMENT",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"status\": \"AWAITING_PAYMENT\"\n}" },
+            "url": {
+              "raw": "{{orderServiceUrl}}/orders/{{orderId}}/status",
+              "host": ["{{orderServiceUrl}}"],
+              "path": ["orders", "{{orderId}}", "status"]
+            }
+          }
+        },
+        {
+          "name": "Cancel order — set status CANCELLED",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"status\": \"CANCELLED\"\n}" },
+            "url": {
+              "raw": "{{orderServiceUrl}}/orders/{{orderId}}/status",
+              "host": ["{{orderServiceUrl}}"],
+              "path": ["orders", "{{orderId}}", "status"]
+            }
+          }
+        },
+        {
+          "name": "Errors — bad payload (expect 400)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"customerId\": 0,\n  \"restaurantId\": -1,\n  \"items\": []\n}"
+            },
+            "url": { "raw": "{{orderServiceUrl}}/orders", "host": ["{{orderServiceUrl}}"], "path": ["orders"] }
+          }
+        },
+        {
+          "name": "Errors — illegal transition (expect 409)",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"status\": \"DELIVERED\"\n}" },
+            "url": {
+              "raw": "{{orderServiceUrl}}/orders/{{orderId}}/status",
+              "host": ["{{orderServiceUrl}}"],
+              "path": ["orders", "{{orderId}}", "status"]
+            }
+          }
+        },
+        {
+          "name": "Errors — not found (expect 404)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{orderServiceUrl}}/orders/9999999", "host": ["{{orderServiceUrl}}"], "path": ["orders", "9999999"] }
+          }
+        }
+      ]
+    },
+    {
+      "name": "payment-service",
+      "item": [
+        {
+          "name": "Health",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{paymentServiceUrl}}/health", "host": ["{{paymentServiceUrl}}"], "path": ["health"] }
+          }
+        },
+        {
+          "name": "Create payment",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const res = pm.response.json();",
+                  "if (res && res.id) {",
+                  "  pm.collectionVariables.set('paymentId', res.id);",
+                  "  console.log('paymentId =', res.id);",
+                  "}",
+                  "pm.test('status 201', () => pm.response.to.have.status(201));",
+                  "pm.test('has id', () => pm.expect(res.id).to.be.a('number'));",
+                  "pm.test('status defaults to PENDING', () => pm.expect(res.status).to.equal('PENDING'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"orderId\": {{orderId}},\n  \"amountCents\": 2598,\n  \"provider\": \"fake\"\n}"
+            },
+            "url": { "raw": "{{paymentServiceUrl}}/payments", "host": ["{{paymentServiceUrl}}"], "path": ["payments"] }
+          }
+        },
+        {
+          "name": "List payments",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{paymentServiceUrl}}/payments", "host": ["{{paymentServiceUrl}}"], "path": ["payments"] }
+          }
+        },
+        {
+          "name": "List payments — filter by orderId",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{paymentServiceUrl}}/payments?orderId={{orderId}}",
+              "host": ["{{paymentServiceUrl}}"],
+              "path": ["payments"],
+              "query": [{ "key": "orderId", "value": "{{orderId}}" }]
+            }
+          }
+        },
+        {
+          "name": "Get payment by id",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{paymentServiceUrl}}/payments/{{paymentId}}", "host": ["{{paymentServiceUrl}}"], "path": ["payments", "{{paymentId}}"] }
+          }
+        },
+        {
+          "name": "Mark payment SUCCEEDED",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"status\": \"SUCCEEDED\"\n}" },
+            "url": { "raw": "{{paymentServiceUrl}}/payments/{{paymentId}}", "host": ["{{paymentServiceUrl}}"], "path": ["payments", "{{paymentId}}"] }
+          }
+        },
+        {
+          "name": "Mark payment FAILED",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"status\": \"FAILED\"\n}" },
+            "url": { "raw": "{{paymentServiceUrl}}/payments/{{paymentId}}", "host": ["{{paymentServiceUrl}}"], "path": ["payments", "{{paymentId}}"] }
+          }
+        },
+        {
+          "name": "Delete payment",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": { "raw": "{{paymentServiceUrl}}/payments/{{paymentId}}", "host": ["{{paymentServiceUrl}}"], "path": ["payments", "{{paymentId}}"] }
+          }
+        },
+        {
+          "name": "Errors — bad payload (expect 400)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"orderId\": -1,\n  \"amountCents\": 0\n}"
+            },
+            "url": { "raw": "{{paymentServiceUrl}}/payments", "host": ["{{paymentServiceUrl}}"], "path": ["payments"] }
+          }
+        },
+        {
+          "name": "Errors — not found (expect 404)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{paymentServiceUrl}}/payments/9999999", "host": ["{{paymentServiceUrl}}"], "path": ["payments", "9999999"] }
+          }
+        }
+      ]
+    },
+    {
+      "name": "notification-service",
+      "item": [
+        {
+          "name": "Health",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{notificationServiceUrl}}/health", "host": ["{{notificationServiceUrl}}"], "path": ["health"] }
+          }
+        },
+        {
+          "name": "Create notification",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const res = pm.response.json();",
+                  "if (res && res.id) {",
+                  "  pm.collectionVariables.set('notificationId', res.id);",
+                  "  console.log('notificationId =', res.id);",
+                  "}",
+                  "pm.test('status 201', () => pm.response.to.have.status(201));",
+                  "pm.test('has id', () => pm.expect(res.id).to.be.a('number'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"type\": \"order.created\",\n  \"recipient\": \"mizan@example.com\",\n  \"payload\": { \"orderId\": {{orderId}}, \"totalCents\": 2598 }\n}"
+            },
+            "url": { "raw": "{{notificationServiceUrl}}/notifications", "host": ["{{notificationServiceUrl}}"], "path": ["notifications"] }
+          }
+        },
+        {
+          "name": "List notifications",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{notificationServiceUrl}}/notifications", "host": ["{{notificationServiceUrl}}"], "path": ["notifications"] }
+          }
+        },
+        {
+          "name": "Get notification by id",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{notificationServiceUrl}}/notifications/{{notificationId}}", "host": ["{{notificationServiceUrl}}"], "path": ["notifications", "{{notificationId}}"] }
+          }
+        },
+        {
+          "name": "Mark notification sent (patch sentAt)",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"sentAt\": \"2026-06-09T12:00:00.000Z\"\n}"
+            },
+            "url": { "raw": "{{notificationServiceUrl}}/notifications/{{notificationId}}", "host": ["{{notificationServiceUrl}}"], "path": ["notifications", "{{notificationId}}"] }
+          }
+        },
+        {
+          "name": "Delete notification",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": { "raw": "{{notificationServiceUrl}}/notifications/{{notificationId}}", "host": ["{{notificationServiceUrl}}"], "path": ["notifications", "{{notificationId}}"] }
+          }
+        },
+        {
+          "name": "Errors — bad payload (expect 400)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"type\": \"\",\n  \"recipient\": \"\"\n}"
+            },
+            "url": { "raw": "{{notificationServiceUrl}}/notifications", "host": ["{{notificationServiceUrl}}"], "path": ["notifications"] }
+          }
+        },
+        {
+          "name": "Errors — not found (expect 404)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{notificationServiceUrl}}/notifications/9999999", "host": ["{{notificationServiceUrl}}"], "path": ["notifications", "9999999"] }
           }
         }
       ]

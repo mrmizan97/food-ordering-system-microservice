@@ -3,18 +3,30 @@ import { createApp } from './app'
 import { env } from './config/env'
 import { prisma } from './config/db'
 import { close as closeEvents, connect as connectEvents } from './events/connection'
+import { startConsumer } from './events/consumer'
+import { handlePaymentEvent } from './events/handlers'
 
 const app = createApp()
 const server = app.listen(env.PORT, () => {
   console.log(`order-service listening on http://localhost:${env.PORT}`)
 })
 
-// Phase 3 — connect to RabbitMQ in the background. Non-fatal: orders can still be
-// created without it (publisher logs + drops events when not connected).
+// Phase 3 + 4 — connect to RabbitMQ + start the saga consumer.
+// Non-fatal: if the broker is down the HTTP API still works (orders sit in
+// AWAITING_PAYMENT until the broker recovers and payment events flow).
 if (env.RABBITMQ_URL) {
-  connectEvents(env.RABBITMQ_URL).catch((err) =>
-    console.warn('[events] giving up on RabbitMQ:', (err as Error).message),
-  )
+  ;(async () => {
+    try {
+      await connectEvents(env.RABBITMQ_URL!)
+      await startConsumer({
+        queue: 'order-service.events',
+        routingKeys: ['payment.succeeded', 'payment.failed'],
+        handler: handlePaymentEvent,
+      })
+    } catch (err) {
+      console.warn('[events] giving up on RabbitMQ:', (err as Error).message)
+    }
+  })()
 }
 
 async function shutdown(signal: string) {

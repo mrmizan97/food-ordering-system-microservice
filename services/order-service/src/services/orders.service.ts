@@ -67,13 +67,24 @@ export const ordersService = {
 
       const totalCents = priced.reduce((sum, i) => sum + i.priceCentsSnapshot * i.quantity, 0)
 
-      const order = await prisma.order.create({
+      const created = await prisma.order.create({
         data: {
           customerId: input.customerId,
           restaurantId: input.restaurantId,
           totalCents,
           items: { create: priced },
         },
+        include: { items: true },
+      })
+
+      // Phase 4 — the saga is now end-to-end: we publish order.created, payment reacts,
+      // and we'll consume payment.succeeded/failed to transition CONFIRMED or CANCELLED.
+      // For that final transition to be LEGAL (per the §6 state machine) the order must
+      // already be in AWAITING_PAYMENT — so advance it here, right after persisting,
+      // before announcing to the rest of the system.
+      const order = await prisma.order.update({
+        where: { id: created.id },
+        data: { status: 'AWAITING_PAYMENT' },
         include: { items: true },
       })
 

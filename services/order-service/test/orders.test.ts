@@ -151,6 +151,8 @@ describe('POST /orders', () => {
       .mockResolvedValueOnce(sampleMenuItemA)
       .mockResolvedValueOnce(sampleMenuItemB)
     mocked.order.create.mockResolvedValueOnce(sampleOrder)
+    // Phase 4 auto-advance: after persist we update PENDING → AWAITING_PAYMENT
+    mocked.order.update.mockResolvedValueOnce({ ...sampleOrder, status: 'AWAITING_PAYMENT' })
 
     const res = await request(app).post('/orders').send(validBody)
 
@@ -256,6 +258,8 @@ describe('POST /orders', () => {
       .mockResolvedValueOnce(sampleMenuItemA)
       .mockResolvedValueOnce(sampleMenuItemB)
     mocked.order.create.mockResolvedValueOnce(sampleOrder)
+    // Phase 4 auto-advance: after persist we update PENDING → AWAITING_PAYMENT
+    mocked.order.update.mockResolvedValueOnce({ ...sampleOrder, status: 'AWAITING_PAYMENT' })
 
     await request(app)
       .post('/orders')
@@ -273,6 +277,8 @@ describe('POST /orders', () => {
       .mockResolvedValueOnce(sampleMenuItemA)
       .mockResolvedValueOnce(sampleMenuItemB)
     mocked.order.create.mockResolvedValueOnce(sampleOrder)
+    // Phase 4 auto-advance: after persist we update PENDING → AWAITING_PAYMENT
+    mocked.order.update.mockResolvedValueOnce({ ...sampleOrder, status: 'AWAITING_PAYMENT' })
 
     const res = await request(app).post('/orders').send(validBody)
     expect(res.status).toBe(201)
@@ -294,6 +300,30 @@ describe('POST /orders', () => {
     await request(app).post('/orders').send(validBody)
     expect(mocked.order.create).not.toHaveBeenCalled()
     expect(mockedPublish).not.toHaveBeenCalled()
+  })
+
+  it('Phase 4 auto-advance: after create, order is moved to AWAITING_PAYMENT before order.created is published', async () => {
+    mockedUser.getUser.mockResolvedValueOnce(sampleCustomer)
+    mockedRestaurant.getRestaurant.mockResolvedValueOnce(sampleRestaurant)
+    mockedRestaurant.getMenuItem
+      .mockResolvedValueOnce(sampleMenuItemA)
+      .mockResolvedValueOnce(sampleMenuItemB)
+    mocked.order.create.mockResolvedValueOnce(sampleOrder)
+    mocked.order.update.mockResolvedValueOnce({ ...sampleOrder, status: 'AWAITING_PAYMENT' })
+
+    const res = await request(app).post('/orders').send(validBody)
+
+    expect(res.status).toBe(201)
+    // body reflects the post-update state
+    expect(res.body.status).toBe('AWAITING_PAYMENT')
+    // explicit update to AWAITING_PAYMENT, scoped by the new order's id
+    expect(mocked.order.update).toHaveBeenCalledWith({
+      where: { id: sampleOrder.id },
+      data: { status: 'AWAITING_PAYMENT' },
+      include: { items: true },
+    })
+    // publish happened (we already covered the payload shape in a prior test)
+    expect(mockedPublish).toHaveBeenCalledTimes(1)
   })
 })
 
@@ -433,6 +463,8 @@ describe('x-request-id (correlation middleware)', () => {
     mockedRestaurant.getRestaurant.mockResolvedValueOnce(sampleRestaurant)
     mockedRestaurant.getMenuItem.mockResolvedValueOnce(sampleMenuItemA)
     mocked.order.create.mockResolvedValueOnce(sampleOrder)
+    // Phase 4 auto-advance: after persist we update PENDING → AWAITING_PAYMENT
+    mocked.order.update.mockResolvedValueOnce({ ...sampleOrder, status: 'AWAITING_PAYMENT' })
 
     await request(app)
       .post('/orders')

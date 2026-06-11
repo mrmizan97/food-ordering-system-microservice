@@ -18,8 +18,7 @@ export interface OrderCreated {
   }
 }
 
-// Order-service doesn't consume these yet (that's Phase 4 — the saga). Declared here
-// so payment-service can use the same routing key strings.
+// Phase 4 — order-service now consumes both of these to drive the saga.
 export type PaymentSucceeded = {
   type: 'payment.succeeded'
   payload: { paymentId: number; orderId: number; amountCents: number }
@@ -30,4 +29,11 @@ export type PaymentFailed = {
   payload: { paymentId: number; orderId: number; amountCents: number; reason: string }
 }
 
-export type DomainEvent = OrderCreated | PaymentSucceeded | PaymentFailed
+// Phase 4 — published by order-service AFTER the saga moves the order to CONFIRMED.
+// The notification-service uses it to tell the restaurant "start cooking" (per §5).
+export type OrderConfirmed = {
+  type: 'order.confirmed'
+  payload: { orderId: number; restaurantId: number }
+}
+
+export type DomainEvent = OrderCreated | PaymentSucceeded | PaymentFailed | OrderConfirmed

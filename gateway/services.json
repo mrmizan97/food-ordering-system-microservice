@@ -1,0 +1,8 @@
+{
+  "/users": "http://user-service:4001",
+  "/restaurants": "http://restaurant-service:4002",
+  "/menu-items": "http://restaurant-service:4002",
+  "/orders": "http://order-service:4003",
+  "/payments": "http://payment-service:4004",
+  "/notifications": "http://notification-service:4005"
+}

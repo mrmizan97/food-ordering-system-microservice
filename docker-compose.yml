@@ -131,5 +131,24 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
+  # Phase 5 — single public entry point. Clients talk to :4000; everything else
+  # should eventually stop publishing host ports and become compose-network-only.
+  api-gateway:
+    build:
+      context: ./gateway
+    container_name: foodrush-api-gateway
+    environment:
+      PORT: 4000
+      NODE_ENV: production
+    ports:
+      - "4000:4000"
+    depends_on:
+      - user-service
+      - restaurant-service
+      - order-service
+      - payment-service
+      - notification-service
+    restart: unless-stopped
+
 volumes:
   pgdata:

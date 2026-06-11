@@ -4,3 +4,4 @@
 process.env.NODE_ENV = 'test'
 process.env.PORT = '4101'
 process.env.DATABASE_URL = 'postgresql://test:test@localhost:5432/test'
+process.env.JWT_SECRET = 'test-secret-at-least-16-chars'

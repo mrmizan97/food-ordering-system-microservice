@@ -5,6 +5,8 @@ import { z } from 'zod'
 const schema = z.object({
   PORT: z.coerce.number().int().positive().default(4001),
   DATABASE_URL: z.string().url(),
+  // signing key for auth tokens — no fallback on purpose: a missing secret must crash the boot
+  JWT_SECRET: z.string().min(16),
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
 })
 

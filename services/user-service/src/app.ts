@@ -4,6 +4,7 @@ import { correlationId } from './middlewares/correlation-id'
 import { errorHandler } from './middlewares/error-handler'
 import { prisma } from './config/db'
 import { usersRouter } from './routes/users.routes'
+import { authRouter } from './routes/auth.routes'
 
 export function createApp() {
   const app = express()
@@ -20,6 +21,7 @@ export function createApp() {
     }
   })
 
+  app.use('/auth', authRouter)
   app.use('/users', usersRouter)
 
   app.use((_req, res) => res.status(404).json({ error: 'route not found' }))

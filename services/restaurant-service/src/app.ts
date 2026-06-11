@@ -24,6 +24,8 @@ export function createApp() {
   app.use('/restaurants', restaurantsRouter)
   app.use('/menu-items', menuItemsRouter)
 
+  app.use((_req, res) => res.status(404).json({ error: 'route not found' }))
+
   app.use(errorHandler)
 
   return app

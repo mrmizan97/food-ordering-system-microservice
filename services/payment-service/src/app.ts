@@ -22,6 +22,8 @@ export function createApp() {
 
   app.use('/payments', paymentsRouter)
 
+  app.use((_req, res) => res.status(404).json({ error: 'route not found' }))
+
   app.use(errorHandler)
 
   return app

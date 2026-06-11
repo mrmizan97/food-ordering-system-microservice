@@ -2,7 +2,7 @@
 
 A learning project: a food-ordering system built as microservices, from raw fundamentals up.
 
-**Stack:** Express + TypeScript + PostgreSQL + Prisma. Messaging (RabbitMQ) and Docker come in later phases.
+**Stack:** Express + TypeScript + PostgreSQL + Prisma + RabbitMQ + Docker Compose, fronted by a hand-rolled API gateway with JWT edge authentication.
 
 ## Services
 
@@ -46,12 +46,16 @@ What boots:
 
 | Container                   | Host port | Notes                                        |
 |-----------------------------|-----------|----------------------------------------------|
+| `foodrush-api-gateway`      | 4000      | **the only application ingress** — verifies the JWT, forwards `x-user-id`/`x-user-role` |
 | `foodrush-postgres`         | 5433      | shared instance, one DB per service          |
-| `foodrush-user-service`     | 4001      | runs `prisma migrate deploy` on start        |
-| `foodrush-restaurant-service` | 4002    | runs `prisma migrate deploy` on start        |
-| `foodrush-order-service`    | 4003      | orchestrator — calls user + restaurant over HTTP at create time |
-| `foodrush-payment-service`  | 4004      | payments CRUD (event-consumer wiring lands with RabbitMQ in Phase 3) |
-| `foodrush-notification-service` | 4005  | notifications CRUD (event-consumer wiring lands with RabbitMQ in Phase 3) |
+| `foodrush-rabbitmq`         | 5672 / 15672 | broker + management UI (guest/guest)      |
+| `foodrush-user-service`     | —         | compose-network only (Phase 7); `prisma migrate deploy` on start; issues JWTs via `/auth/*` |
+| `foodrush-restaurant-service` | —       | compose-network only; `prisma migrate deploy` on start |
+| `foodrush-order-service`    | —         | compose-network only; orchestrator — calls user + restaurant over HTTP at create time |
+| `foodrush-payment-service`  | —         | compose-network only; consumes `order.created`, publishes payment events |
+| `foodrush-notification-service` | —     | compose-network only; consumes all events into notification rows |
+
+Services publish **no host ports** since Phase 7 — clients can only enter through the gateway on `:4000`, which is what lets downstream services trust the gateway-minted identity headers.
 
 > **One-time prerequisite — generate the initial migration.**
 > The container runs `prisma migrate deploy`, which only *replays* migrations from `services/user-service/prisma/migrations/`. That folder is empty in a fresh clone, so you must create the first migration ONCE on the host before the first `docker compose up`:
@@ -75,9 +79,20 @@ docker compose down -v             # stop AND wipe the postgres volume (resets d
 
 ### Hitting the API through Docker
 
-Same as local:
+Everything goes through the gateway on `:4000`. Register (or log in) to get a token, then send it as a Bearer header:
+
 ```bash
-curl http://localhost:4001/health
+# public — how you get a token in the first place
+curl -X POST http://localhost:4000/auth/register \
+  -H 'Content-Type: application/json' \
+  -d '{"name":"Mizan","email":"mizan@test.com","password":"super-secret-1"}'
+
+# everything else requires the token
+TOKEN=...   # from the register/login response
+curl http://localhost:4000/users -H "Authorization: Bearer $TOKEN"
+
+# the gateway's own health stays public
+curl http://localhost:4000/health
 ```
 
 ### Adding more services

@@ -19,12 +19,12 @@ distributed consistency — by feeling each problem before adopting the tool tha
 
 | Service | Port | Owns (its DB) | Responsibility |
 |---|---|---|---|
-| **user-service** | 4001 | `foodrush_users` | accounts, roles, (later) auth |
+| **user-service** | 4001 | `foodrush_users` | accounts, roles, auth (`/auth/register` + `/auth/login` issue the JWT) |
 | **restaurant-service** | 4002 | `foodrush_restaurants` | restaurants, menus, items, prices, availability |
 | **order-service** | 4003 | `foodrush_orders` | orders, order items, order status lifecycle (the orchestrator) |
 | **payment-service** | 4004 | `foodrush_payments` | charges, refunds (fake provider) |
 | **notification-service** | 4005 | `foodrush_notifications` *(or none)* | consumes events, sends fake email/SMS (logs) |
-| **api-gateway** | 4000 | — | single public entry point, routes to services via `gateway/services.json` |
+| **api-gateway** | 4000 | — | single public entry point, routes to services via `gateway/services.json`; verifies the JWT at the edge and forwards `x-user-id` / `x-user-role` downstream |
 
 All databases live in the **one local PostgreSQL instance** — separate databases enforce the "no shared tables" rule without needing separate servers.
 
@@ -56,7 +56,7 @@ Payment ──event: payment.succeeded/failed──> RabbitMQ ──> Order, Not
 
 ### user-service — `foodrush_users`
 ```
-User { id, name, email (unique), phone?, role, passwordHash? (later), createdAt, updatedAt }
+User { id, name, email (unique), phone?, role, passwordHash? (null for legacy/admin-created users), createdAt, updatedAt }
 Role enum { CUSTOMER, RESTAURANT_OWNER, DELIVERY_AGENT, ADMIN }
 ```
 
@@ -133,7 +133,7 @@ food-ordering-microservices/
 │  ├─ order-service/           <- ✅ built (Phase 1, sync HTTP to user + restaurant)
 │  ├─ payment-service/         <- ✅ built as CRUD; event wiring pending (Phase 3)
 │  └─ notification-service/    <- ✅ built as CRUD; event wiring pending (Phase 3)
-├─ gateway/                    <- ✅ built (Phase 5, raw reverse proxy + services.json route table)
+├─ gateway/                    <- ✅ built (Phase 5, raw reverse proxy + services.json route table; Phase 7 edge JWT auth)
 ├─ infra/postgres/init/        <- per-service DB bootstrap on first compose up
 ├─ postman/                    <- shared API collection (one folder per service)
 ├─ docker-compose.yml          <- ✅ all 5 services wired (Phase 6)
@@ -155,24 +155,27 @@ All five services follow the **same layered shape** — `config/`, `middlewares/
 | **4** | `payment.failed` → cancel order | saga, eventual consistency | ✅ done — order-service consumes `payment.succeeded` → CONFIRMED + publishes `order.confirmed`; consumes `payment.failed` → CANCELLED (the compensation) ([handlers.ts](../services/order-service/src/events/handlers.ts)); auto-advances `PENDING → AWAITING_PAYMENT` right after publishing `order.created`; notification-service binds `order.confirmed` to send the restaurant a start-cooking message |
 | **5** | api-gateway, service discovery, correlation-id tracing, central logs | cross-cutting concerns | ✅ done — `gateway/` on port 4000: hand-rolled streaming reverse proxy, longest-prefix route table from `services.json` (swap for a real registry later), seeds/propagates `x-request-id` at the edge, 502/504 on dead/slow upstreams; central logs = `docker compose logs -f`, promotable to Loki/ELK |
 | **6** | Dockerfile per service + docker-compose | containerization | ✅ done (out of order) — every service has a `Dockerfile`, all 5 wired in `docker-compose.yml` |
-| **7** | passwords, JWT, gateway-verified identity headers | authn/authz, edge security | ❌ not started — currently every endpoint is unauthenticated; lands on top of the Phase 5 gateway |
+| **7** | passwords, JWT, gateway-verified identity headers | authn/authz, edge security | ✅ done — user-service grows a nullable `passwordHash` + `POST /auth/register` / `POST /auth/login` issuing an HS256 JWT (`{sub, role, email}`, 1d expiry, shared `JWT_SECRET`) ([auth.service.ts](../services/user-service/src/services/auth.service.ts)); `passwordHash` is stripped from every response ([to-public-user.ts](../services/user-service/src/utils/to-public-user.ts)); the gateway verifies the token **once at the edge** (algorithm pinned to HS256, only register/login allowlisted) and mints `x-user-id` / `x-user-role` for downstream while stripping any client-sent copies ([auth.ts](../gateway/src/middlewares/auth.ts), [proxy.ts](../gateway/src/proxy.ts)); compose stops publishing the five service ports — the gateway is the **only ingress**, which is what makes downstream trust in the identity headers sound |
 
-**Current position:** Phases 0–6 complete · Phase 7 (auth) not started.
+**Current position:** Phases 0–7 complete — the build roadmap is done.
 
-All services pass their full test suites (154 tests total, prisma + amqplib mocked — no DB or broker needed):
+All services pass their full test suites (173 tests total, prisma + amqplib mocked — no DB or broker needed):
 
 | Service | Port | Tests |
 |---|---|---|
-| user-service | 4001 | 15 |
+| user-service | 4001 | 24 (15 crud + 9 auth) |
 | restaurant-service | 4002 | 25 |
 | order-service | 4003 | 63 (31 orders + 5 retry + 7 breaker + 13 http composition + 7 saga) |
 | payment-service | 4004 | 21 (17 crud + 4 event handler) |
 | notification-service | 4005 | 20 (15 crud + 5 event handler) |
-| api-gateway | 4000 | 10 (proxy forwarding + correlation id + edge behavior + route matching) |
+| api-gateway | 4000 | 20 (10 proxy forwarding + correlation id + route matching · 10 edge auth: allowlist, expired/garbage/HS512 tokens, identity forwarding, spoof stripping) |
 
-### Next steps (in roadmap order)
+### Next steps (beyond the roadmap)
 
-1. **Phase 7 — authentication.** user-service grows a `passwordHash` column and `POST /auth/register` + `POST /auth/login` endpoints that issue a JWT signed with a shared secret. The api-gateway (Phase 5) verifies the JWT once at the edge, then forwards `x-user-id` + `x-user-role` headers downstream. Downstream services trust those headers because the gateway is the only ingress — no service is reachable directly from outside the compose network. Replaces today's "anyone on `localhost` can call anything" model.
+The eight-phase roadmap is complete. Natural follow-ups, in rough order of value:
+
+1. **Route-level RBAC.** The gateway now delivers a trustworthy `x-user-role`, but no service consumes it yet — any valid token of any role can hit any endpoint (e.g. a `CUSTOMER` can DELETE `/users/:id`). The next lesson is per-route authorization driven by those headers.
+2. **Delivery modelling.** Still an open decision in §10 — `DELIVERY_AGENT` role on User vs a separate delivery-service.
 
 ---
 

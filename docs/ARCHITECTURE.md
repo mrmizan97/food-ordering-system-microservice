@@ -24,7 +24,7 @@ distributed consistency — by feeling each problem before adopting the tool tha
 | **order-service** | 4003 | `foodrush_orders` | orders, order items, order status lifecycle (the orchestrator) |
 | **payment-service** | 4004 | `foodrush_payments` | charges, refunds (fake provider) |
 | **notification-service** | 4005 | `foodrush_notifications` *(or none)* | consumes events, sends fake email/SMS (logs) |
-| **api-gateway** | 4000 | — | single public entry point, routes to services *(later phase)* |
+| **api-gateway** | 4000 | — | single public entry point, routes to services via `gateway/services.json` |
 
 All databases live in the **one local PostgreSQL instance** — separate databases enforce the "no shared tables" rule without needing separate servers.
 
@@ -133,7 +133,7 @@ food-ordering-microservices/
 │  ├─ order-service/           <- ✅ built (Phase 1, sync HTTP to user + restaurant)
 │  ├─ payment-service/         <- ✅ built as CRUD; event wiring pending (Phase 3)
 │  └─ notification-service/    <- ✅ built as CRUD; event wiring pending (Phase 3)
-├─ gateway/                    <- ❌ not built (Phase 5)
+├─ gateway/                    <- ✅ built (Phase 5, raw reverse proxy + services.json route table)
 ├─ infra/postgres/init/        <- per-service DB bootstrap on first compose up
 ├─ postman/                    <- shared API collection (one folder per service)
 ├─ docker-compose.yml          <- ✅ all 5 services wired (Phase 6)
@@ -153,13 +153,13 @@ All five services follow the **same layered shape** — `config/`, `middlewares/
 | **2** | kill a dependency mid-order | timeouts, retries, circuit breaker (hand-built) | ✅ done — timeouts + exponential-backoff-with-jitter retries ([retry.ts](../services/order-service/src/clients/retry.ts)) + per-host 3-state circuit breaker ([circuit-breaker.ts](../services/order-service/src/clients/circuit-breaker.ts)), composed in [http.ts](../services/order-service/src/clients/http.ts) |
 | **3** | RabbitMQ; `order.created` → payment, notification | async / event-driven messaging | ✅ done — `rabbitmq` container + topic exchange `foodrush.events`; order-service publishes on create ([publisher.ts](../services/order-service/src/events/publisher.ts)); payment-service consumes `order.created` → mock charge → publishes `payment.succeeded|failed` ([handlers.ts](../services/payment-service/src/events/handlers.ts)); notification-service consumes all three events into rows ([handlers.ts](../services/notification-service/src/events/handlers.ts)) |
 | **4** | `payment.failed` → cancel order | saga, eventual consistency | ✅ done — order-service consumes `payment.succeeded` → CONFIRMED + publishes `order.confirmed`; consumes `payment.failed` → CANCELLED (the compensation) ([handlers.ts](../services/order-service/src/events/handlers.ts)); auto-advances `PENDING → AWAITING_PAYMENT` right after publishing `order.created`; notification-service binds `order.confirmed` to send the restaurant a start-cooking message |
-| **5** | api-gateway, service discovery, correlation-id tracing, central logs | cross-cutting concerns | ⚠️ partial — correlation-id middleware + HTTP forwarding done; gateway / discovery / central logs pending |
+| **5** | api-gateway, service discovery, correlation-id tracing, central logs | cross-cutting concerns | ✅ done — `gateway/` on port 4000: hand-rolled streaming reverse proxy, longest-prefix route table from `services.json` (swap for a real registry later), seeds/propagates `x-request-id` at the edge, 502/504 on dead/slow upstreams; central logs = `docker compose logs -f`, promotable to Loki/ELK |
 | **6** | Dockerfile per service + docker-compose | containerization | ✅ done (out of order) — every service has a `Dockerfile`, all 5 wired in `docker-compose.yml` |
 | **7** | passwords, JWT, gateway-verified identity headers | authn/authz, edge security | ❌ not started — currently every endpoint is unauthenticated; lands on top of the Phase 5 gateway |
 
-**Current position:** Phases 0, 1, 2, 3, 4, 6 complete · Phase 5 partial · Phase 7 not started.
+**Current position:** Phases 0–6 complete · Phase 7 (auth) not started.
 
-All five services pass their full test suites (144 tests total, prisma + amqplib mocked — no DB or broker needed):
+All services pass their full test suites (154 tests total, prisma + amqplib mocked — no DB or broker needed):
 
 | Service | Port | Tests |
 |---|---|---|
@@ -168,11 +168,11 @@ All five services pass their full test suites (144 tests total, prisma + amqplib
 | order-service | 4003 | 63 (31 orders + 5 retry + 7 breaker + 13 http composition + 7 saga) |
 | payment-service | 4004 | 21 (17 crud + 4 event handler) |
 | notification-service | 4005 | 20 (15 crud + 5 event handler) |
+| api-gateway | 4000 | 10 (proxy forwarding + correlation id + edge behavior + route matching) |
 
 ### Next steps (in roadmap order)
 
-1. **Phase 5 — api-gateway.** New `gateway/` service on port 4000 — raw reverse proxy (`/users/*` → user-service, etc.), seeds `x-request-id` when missing, reads route table from `services.json` (swap for a real registry later). Central logs start as `docker compose logs -f`, promotable to Loki/ELK.
-2. **Phase 7 — authentication.** user-service grows a `passwordHash` column and `POST /auth/register` + `POST /auth/login` endpoints that issue a JWT signed with a shared secret. The api-gateway (Phase 5) verifies the JWT once at the edge, then forwards `x-user-id` + `x-user-role` headers downstream. Downstream services trust those headers because the gateway is the only ingress — no service is reachable directly from outside the compose network. Replaces today's "anyone on `localhost` can call anything" model.
+1. **Phase 7 — authentication.** user-service grows a `passwordHash` column and `POST /auth/register` + `POST /auth/login` endpoints that issue a JWT signed with a shared secret. The api-gateway (Phase 5) verifies the JWT once at the edge, then forwards `x-user-id` + `x-user-role` headers downstream. Downstream services trust those headers because the gateway is the only ingress — no service is reachable directly from outside the compose network. Replaces today's "anyone on `localhost` can call anything" model.
 
 ---
 

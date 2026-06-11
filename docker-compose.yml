@@ -40,6 +40,8 @@ services:
       retries: 10
     restart: unless-stopped
 
+  # Phase 7: no host port — services are reachable only through the api-gateway,
+  # which is what lets downstream services trust the x-user-id / x-user-role headers.
   user-service:
     build:
       context: ./services/user-service
@@ -48,8 +50,8 @@ services:
       PORT: 4001
       NODE_ENV: production
       DATABASE_URL: postgresql://postgres:postgres@postgres:5432/foodrush_users?schema=public
-    ports:
-      - "4001:4001"
+      # must match the gateway's JWT_SECRET — the user-service signs, the gateway verifies
+      JWT_SECRET: dev-secret-change-me-in-prod
     depends_on:
       postgres:
         condition: service_healthy
@@ -63,8 +65,6 @@ services:
       PORT: 4002
       NODE_ENV: production
       DATABASE_URL: postgresql://postgres:postgres@postgres:5432/foodrush_restaurants?schema=public
-    ports:
-      - "4002:4002"
     depends_on:
       postgres:
         condition: service_healthy
@@ -84,8 +84,6 @@ services:
       HTTP_CLIENT_TIMEOUT_MS: 2000
       # Phase 3 — events
       RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672
-    ports:
-      - "4003:4003"
     depends_on:
       postgres:
         condition: service_healthy
@@ -103,8 +101,6 @@ services:
       DATABASE_URL: postgresql://postgres:postgres@postgres:5432/foodrush_payments?schema=public
       # Phase 3 — events
       RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672
-    ports:
-      - "4004:4004"
     depends_on:
       postgres:
         condition: service_healthy
@@ -122,8 +118,6 @@ services:
       DATABASE_URL: postgresql://postgres:postgres@postgres:5432/foodrush_notifications?schema=public
       # Phase 3 — events
       RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672
-    ports:
-      - "4005:4005"
     depends_on:
       postgres:
         condition: service_healthy
@@ -131,8 +125,8 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
-  # Phase 5 — single public entry point. Clients talk to :4000; everything else
-  # should eventually stop publishing host ports and become compose-network-only.
+  # Phase 5 — single public entry point. Phase 7 made that literal: the five services
+  # publish no host ports anymore, so :4000 is the only way in from outside the network.
   api-gateway:
     build:
       context: ./gateway
@@ -140,6 +134,8 @@ services:
     environment:
       PORT: 4000
       NODE_ENV: production
+      # must match user-service's JWT_SECRET — the user-service signs, the gateway verifies
+      JWT_SECRET: dev-secret-change-me-in-prod
     ports:
       - "4000:4000"
     depends_on:

@@ -16,6 +16,9 @@ const HOP_BY_HOP = new Set([
   'host',
 ])
 
+// identity headers are minted by the gateway, never trusted from the client (anti-spoofing)
+const IDENTITY = new Set(['x-user-id', 'x-user-role'])
+
 export interface ProxyOptions {
   timeoutMs?: number
 }
@@ -31,11 +34,16 @@ export function makeProxy(table: RouteTable, opts: ProxyOptions = {}) {
 
     const headers: Record<string, string | string[]> = {}
     for (const [name, value] of Object.entries(req.headers)) {
-      if (!HOP_BY_HOP.has(name) && value !== undefined) headers[name] = value
+      if (!HOP_BY_HOP.has(name) && !IDENTITY.has(name) && value !== undefined) headers[name] = value
     }
     // correlation-id middleware already seeded req.id; make sure the upstream sees it
     headers['x-request-id'] = req.id
     headers['x-forwarded-for'] = req.socket.remoteAddress ?? ''
+    // auth middleware verified the token; forward the identity it vouches for
+    if (req.user) {
+      headers['x-user-id'] = req.user.id
+      headers['x-user-role'] = req.user.role
+    }
 
     const upstream = http.request(
       {

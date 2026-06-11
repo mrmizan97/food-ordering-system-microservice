@@ -1,4 +1,5 @@
 {
+  "/auth": "http://user-service:4001",
   "/users": "http://user-service:4001",
   "/restaurants": "http://restaurant-service:4002",
   "/menu-items": "http://restaurant-service:4002",

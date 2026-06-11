@@ -24,6 +24,10 @@ import type { DomainEvent } from './contracts'
  */
 function recipientFor(event: DomainEvent): string {
   if (event.type === 'order.created') return event.payload.recipient
+  // Phase 4 — order.confirmed targets the RESTAURANT, not the customer (per §5
+  // "tell the restaurant to start cooking").
+  if (event.type === 'order.confirmed') return `restaurant:${event.payload.restaurantId}`
+  // payment.succeeded / payment.failed carry IDs only — use the order as the addressee.
   return `order:${event.payload.orderId}`
 }
 

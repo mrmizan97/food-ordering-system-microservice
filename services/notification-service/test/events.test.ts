@@ -75,6 +75,21 @@ describe('handleEvent (notification consumer handler)', () => {
     })
   })
 
+  it('Phase 4 — on order.confirmed → recipient is the RESTAURANT (start-cooking message)', async () => {
+    mocked.notification.create.mockResolvedValueOnce({})
+    await handleEvent({
+      type: 'order.confirmed',
+      payload: { orderId: 42, restaurantId: 10 },
+    })
+    expect(mocked.notification.create).toHaveBeenCalledWith({
+      data: {
+        type: 'order.confirmed',
+        recipient: 'restaurant:10',
+        payload: { orderId: 42, restaurantId: 10 },
+      },
+    })
+  })
+
   it('propagates DB errors so the consumer can nack', async () => {
     mocked.notification.create.mockRejectedValueOnce(new Error('db down'))
     await expect(

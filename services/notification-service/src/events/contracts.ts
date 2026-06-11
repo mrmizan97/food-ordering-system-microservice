@@ -24,4 +24,11 @@ export interface PaymentFailed {
   payload: { paymentId: number; orderId: number; amountCents: number; reason: string }
 }
 
-export type DomainEvent = OrderCreated | PaymentSucceeded | PaymentFailed
+// Phase 4 — emitted by order-service after the saga moves the order to CONFIRMED.
+// We turn it into a Notification row so the restaurant gets a "start cooking" message.
+export interface OrderConfirmed {
+  type: 'order.confirmed'
+  payload: { orderId: number; restaurantId: number }
+}
+
+export type DomainEvent = OrderCreated | PaymentSucceeded | PaymentFailed | OrderConfirmed

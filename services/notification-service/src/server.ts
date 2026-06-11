@@ -11,15 +11,15 @@ const server = app.listen(env.PORT, () => {
   console.log(`notification-service listening on http://localhost:${env.PORT}`)
 })
 
-// Phase 3 — connect + start the consumer. We bind to all 3 event keys so each one
-// becomes one Notification row.
+// Phase 3 + 4 — bind to every event we want to record. Each one becomes one
+// Notification row. order.confirmed is Phase 4's "tell the restaurant" message.
 if (env.RABBITMQ_URL) {
   ;(async () => {
     try {
       await connectEvents(env.RABBITMQ_URL!)
       await startConsumer({
         queue: 'notification-service.events',
-        routingKeys: ['order.created', 'payment.succeeded', 'payment.failed'],
+        routingKeys: ['order.created', 'payment.succeeded', 'payment.failed', 'order.confirmed'],
         handler: handleEvent,
       })
     } catch (err) {

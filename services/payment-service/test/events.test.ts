@@ -61,15 +61,18 @@ describe('makeOrderCreatedHandler', () => {
       where: { id: 99 },
       data: { status: 'FAILED' },
     })
-    expect(mockedPublish).toHaveBeenCalledWith({
-      type: 'payment.failed',
-      payload: {
-        paymentId: 99,
-        orderId: 42,
-        amountCents: 2598,
-        reason: 'fake-provider declined',
+    expect(mockedPublish).toHaveBeenCalledWith(
+      {
+        type: 'payment.failed',
+        payload: {
+          paymentId: 99,
+          orderId: 42,
+          amountCents: 2598,
+          reason: 'fake-provider declined',
+        },
       },
-    })
+      undefined, // requestId — not supplied by this test
+    )
   })
 
   it('on order.created with random >= FAILURE_RATE → marks payment SUCCEEDED + publishes payment.succeeded', async () => {
@@ -83,10 +86,13 @@ describe('makeOrderCreatedHandler', () => {
       where: { id: 99 },
       data: { status: 'SUCCEEDED' },
     })
-    expect(mockedPublish).toHaveBeenCalledWith({
-      type: 'payment.succeeded',
-      payload: { paymentId: 99, orderId: 42, amountCents: 2598 },
-    })
+    expect(mockedPublish).toHaveBeenCalledWith(
+      {
+        type: 'payment.succeeded',
+        payload: { paymentId: 99, orderId: 42, amountCents: 2598 },
+      },
+      undefined,
+    )
   })
 
   it('ignores events that are not order.created (defensive — queue binding should already filter)', async () => {

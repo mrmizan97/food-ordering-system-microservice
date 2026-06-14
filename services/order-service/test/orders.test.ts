@@ -283,16 +283,19 @@ describe('POST /orders', () => {
     const res = await request(app).post('/orders').send(validBody)
     expect(res.status).toBe(201)
     expect(mockedPublish).toHaveBeenCalledTimes(1)
-    expect(mockedPublish).toHaveBeenCalledWith({
-      type: 'order.created',
-      payload: {
-        orderId: sampleOrder.id,
-        customerId: sampleOrder.customerId,
-        restaurantId: sampleOrder.restaurantId,
-        totalCents: sampleOrder.totalCents,
-        recipient: sampleCustomer.email,
+    expect(mockedPublish).toHaveBeenCalledWith(
+      {
+        type: 'order.created',
+        payload: {
+          orderId: sampleOrder.id,
+          customerId: sampleOrder.customerId,
+          restaurantId: sampleOrder.restaurantId,
+          totalCents: sampleOrder.totalCents,
+          recipient: sampleCustomer.email,
+        },
       },
-    })
+      expect.any(String), // requestId stamped by correlation-id middleware
+    )
   })
 
   it('does NOT publish when the order creation fails (validation rejected upstream)', async () => {

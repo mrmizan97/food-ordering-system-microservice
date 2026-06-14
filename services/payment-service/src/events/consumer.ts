@@ -14,7 +14,7 @@ import type { ConsumeMessage } from 'amqplib'
 import { EXCHANGE, type DomainEvent } from './contracts'
 import { getChannel } from './connection'
 
-export type EventHandler = (event: DomainEvent) => Promise<void>
+export type EventHandler = (event: DomainEvent, requestId?: string) => Promise<void>
 
 interface StartOptions {
   /** Queue name unique to this service, e.g. "payment-service.events" */
@@ -45,13 +45,18 @@ export async function startConsumer(opts: StartOptions): Promise<void> {
   await channel.consume(opts.queue, async (msg: ConsumeMessage | null) => {
     if (!msg) return // consumer was cancelled
 
+    const type = msg.fields.routingKey as DomainEvent['type']
+    const requestId = readRequestId(msg)
+    const tag = requestId ? `[${requestId}]` : '[events]'
+    const start = Date.now()
     try {
-      const type = msg.fields.routingKey as DomainEvent['type']
       const payload = JSON.parse(msg.content.toString())
-      await opts.handler({ type, payload } as DomainEvent)
+      console.log(`${tag} consume ${type}`)
+      await opts.handler({ type, payload } as DomainEvent, requestId)
+      console.log(`${tag} handled ${type} (${Date.now() - start}ms)`)
       channel.ack(msg)
     } catch (err) {
-      console.error(`[events] handler failed for ${msg.fields.routingKey}:`, (err as Error).message)
+      console.error(`${tag} handler failed for ${type}:`, (err as Error).message)
       // No requeue — a poison message would otherwise loop forever. Phase 4 will add a
       // dead-letter queue so dropped messages are observable instead of vanishing.
       channel.nack(msg, false, false)
@@ -59,4 +64,11 @@ export async function startConsumer(opts: StartOptions): Promise<void> {
   })
 
   console.log(`[events] consuming from ${opts.queue} (keys: ${opts.routingKeys.join(', ')})`)
+}
+
+function readRequestId(msg: ConsumeMessage): string | undefined {
+  const raw = msg.properties.headers?.['x-request-id']
+  if (typeof raw === 'string' && raw.length > 0) return raw
+  if (Buffer.isBuffer(raw)) return raw.toString()
+  return undefined
 }

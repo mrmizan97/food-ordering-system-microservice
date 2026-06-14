@@ -90,16 +90,19 @@ export const ordersService = {
 
       // Phase 3 — tell the world an order exists. Payment + notification listen for this.
       // publish() never throws — if RabbitMQ is down we log and move on; the order is safe.
-      publish({
-        type: 'order.created',
-        payload: {
-          orderId: order.id,
-          customerId: order.customerId,
-          restaurantId: order.restaurantId,
-          totalCents: order.totalCents,
-          recipient: customer.email,
+      publish(
+        {
+          type: 'order.created',
+          payload: {
+            orderId: order.id,
+            customerId: order.customerId,
+            restaurantId: order.restaurantId,
+            totalCents: order.totalCents,
+            recipient: customer.email,
+          },
         },
-      })
+        ctx.requestId,
+      )
 
       return order
     } catch (err) {

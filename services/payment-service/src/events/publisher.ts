@@ -6,8 +6,11 @@ import { getChannel, isConnected } from './connection'
  * Publish one event. Non-throwing: if RabbitMQ is down we log + drop the event.
  * Payment-service uses this to emit payment.succeeded / payment.failed after the
  * Payment row is written.
+ *
+ * `requestId` (optional) propagates the gateway-stamped correlation id across the
+ * async boundary via an AMQP header.
  */
-export function publish(event: DomainEvent): void {
+export function publish(event: DomainEvent, requestId?: string): void {
   if (!isConnected()) {
     console.warn(`[events] not connected; dropped ${event.type}`)
     return
@@ -19,7 +22,9 @@ export function publish(event: DomainEvent): void {
       persistent: true,
       contentType: 'application/json',
       timestamp: Date.now(),
+      headers: requestId ? { 'x-request-id': requestId } : undefined,
     })
+    if (requestId) console.log(`[${requestId}] publish ${event.type}`)
   } catch (err) {
     console.warn(`[events] publish failed for ${event.type}:`, (err as Error).message)
   }

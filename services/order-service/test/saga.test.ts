@@ -46,10 +46,13 @@ describe('handlePaymentEvent — saga', () => {
     })
 
     expect(mockedUpdate).toHaveBeenCalledWith(42, 'CONFIRMED')
-    expect(mockedPublish).toHaveBeenCalledWith({
-      type: 'order.confirmed',
-      payload: { orderId: 42, restaurantId: 10 },
-    })
+    expect(mockedPublish).toHaveBeenCalledWith(
+      {
+        type: 'order.confirmed',
+        payload: { orderId: 42, restaurantId: 10 },
+      },
+      undefined,
+    )
   })
 
   it('payment.failed → updateStatus(CANCELLED) and does NOT publish order.confirmed', async () => {

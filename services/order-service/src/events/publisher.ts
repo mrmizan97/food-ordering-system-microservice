@@ -14,8 +14,12 @@ import { getChannel, isConnected } from './connection'
  * was already persisted by the time we get here — losing the event is a smaller
  * problem than rolling back the order. Phase 4 will introduce an outbox table that
  * makes publish+commit atomic; for now this is fine.
+ *
+ * `requestId` (optional) rides as an AMQP message header so the same correlation id
+ * stamped by the gateway threads through the async hop too — `docker compose logs |
+ * grep <id>` should reconstruct the whole saga, not just the sync prefix.
  */
-export function publish(event: DomainEvent): void {
+export function publish(event: DomainEvent, requestId?: string): void {
   if (!isConnected()) {
     console.warn(`[events] not connected; dropped ${event.type}`)
     return
@@ -27,7 +31,9 @@ export function publish(event: DomainEvent): void {
       persistent: true,
       contentType: 'application/json',
       timestamp: Date.now(),
+      headers: requestId ? { 'x-request-id': requestId } : undefined,
     })
+    if (requestId) console.log(`[${requestId}] publish ${event.type}`)
   } catch (err) {
     console.warn(`[events] publish failed for ${event.type}:`, (err as Error).message)
   }

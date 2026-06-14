@@ -17,7 +17,7 @@ import { ordersService } from '../services/orders.service'
 import type { DomainEvent } from './contracts'
 import { publish } from './publisher'
 
-export async function handlePaymentEvent(event: DomainEvent): Promise<void> {
+export async function handlePaymentEvent(event: DomainEvent, requestId?: string): Promise<void> {
   if (event.type === 'payment.succeeded') {
     try {
       const order = await ordersService.updateStatus(event.payload.orderId, 'CONFIRMED')
@@ -25,10 +25,13 @@ export async function handlePaymentEvent(event: DomainEvent): Promise<void> {
       // order.confirmed if WE actually moved it — i.e. avoid re-announcing on a
       // duplicate redelivery from RabbitMQ.
       if (order && order.status === 'CONFIRMED') {
-        publish({
-          type: 'order.confirmed',
-          payload: { orderId: order.id, restaurantId: order.restaurantId },
-        })
+        publish(
+          {
+            type: 'order.confirmed',
+            payload: { orderId: order.id, restaurantId: order.restaurantId },
+          },
+          requestId,
+        )
       }
     } catch (err) {
       swallowBusinessOrRethrow(err, 'payment.succeeded')

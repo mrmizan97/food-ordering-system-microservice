@@ -22,7 +22,7 @@ interface HandlerDeps {
 
 export const makeOrderCreatedHandler =
   (deps: HandlerDeps = {}) =>
-  async (event: DomainEvent): Promise<void> => {
+  async (event: DomainEvent, requestId?: string): Promise<void> => {
     if (event.type !== 'order.created') return // ignore anything we didn't bind to
 
     const { orderId, totalCents } = event.payload
@@ -33,29 +33,35 @@ export const makeOrderCreatedHandler =
       data: { orderId, amountCents: totalCents, provider: 'fake' },
     })
 
-    // step 2 + 3: fake charge → update row + publish result
+    // step 2 + 3: fake charge → update row + publish result (forwarding the correlation id)
     if (random() < FAILURE_RATE) {
       await prisma.payment.update({
         where: { id: payment.id },
         data: { status: 'FAILED' },
       })
-      publish({
-        type: 'payment.failed',
-        payload: {
-          paymentId: payment.id,
-          orderId,
-          amountCents: totalCents,
-          reason: 'fake-provider declined',
+      publish(
+        {
+          type: 'payment.failed',
+          payload: {
+            paymentId: payment.id,
+            orderId,
+            amountCents: totalCents,
+            reason: 'fake-provider declined',
+          },
         },
-      })
+        requestId,
+      )
     } else {
       await prisma.payment.update({
         where: { id: payment.id },
         data: { status: 'SUCCEEDED' },
       })
-      publish({
-        type: 'payment.succeeded',
-        payload: { paymentId: payment.id, orderId, amountCents: totalCents },
-      })
+      publish(
+        {
+          type: 'payment.succeeded',
+          payload: { paymentId: payment.id, orderId, amountCents: totalCents },
+        },
+        requestId,
+      )
     }
   }

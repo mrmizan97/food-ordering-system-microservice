@@ -6,8 +6,13 @@
     "_postman_id": "f00d0rd3-r1ng-4001-aaaa-collectionroot"
   },
   "variable": [
+    { "key": "gatewayUrl", "value": "http://localhost:4000", "type": "string" },
+    { "key": "token", "value": "", "type": "string" },
+    { "key": "requestId", "value": "", "type": "string" },
     { "key": "userServiceUrl", "value": "http://localhost:4001", "type": "string" },
     { "key": "userId", "value": "", "type": "string" },
+    { "key": "userEmail", "value": "alice@example.com", "type": "string" },
+    { "key": "userPassword", "value": "pw123456", "type": "string" },
     { "key": "restaurantServiceUrl", "value": "http://localhost:4002", "type": "string" },
     { "key": "restaurantId", "value": "", "type": "string" },
     { "key": "menuItemId", "value": "", "type": "string" },
@@ -19,6 +24,326 @@
     { "key": "notificationId", "value": "", "type": "string" }
   ],
   "item": [
+    {
+      "name": "api-gateway (end-to-end)",
+      "description": "Phase 5–7 flow through the gateway on :4000. Run top-to-bottom: Register → Login (stashes {{token}}) → Create restaurant + menu → Create order. Every request mints/echoes x-request-id so you can grep the central log: docker compose logs --no-color | grep <id>",
+      "item": [
+        {
+          "name": "Gateway health",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{gatewayUrl}}/health", "host": ["{{gatewayUrl}}"], "path": ["health"] }
+          }
+        },
+        {
+          "name": "Register (POST /auth/register — public)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// fresh email per run so re-running doesn't 409",
+                  "const email = `alice+${Date.now()}@example.com`;",
+                  "pm.collectionVariables.set('userEmail', email);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const res = pm.response.json();",
+                  "pm.test('status 201', () => pm.response.to.have.status(201));",
+                  "pm.test('returns user id', () => pm.expect(res.id).to.exist);",
+                  "pm.test('passwordHash never leaks', () => pm.expect(res.passwordHash).to.be.undefined);",
+                  "if (res && res.id) pm.collectionVariables.set('userId', res.id);",
+                  "const rid = pm.response.headers.get('x-request-id');",
+                  "if (rid) { pm.collectionVariables.set('requestId', rid); console.log('x-request-id =', rid); }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Alice\",\n  \"email\": \"{{userEmail}}\",\n  \"password\": \"{{userPassword}}\",\n  \"role\": \"CUSTOMER\"\n}"
+            },
+            "url": { "raw": "{{gatewayUrl}}/auth/register", "host": ["{{gatewayUrl}}"], "path": ["auth", "register"] }
+          }
+        },
+        {
+          "name": "Login (POST /auth/login — stashes {{token}})",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const res = pm.response.json();",
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('returns token', () => pm.expect(res.token).to.be.a('string'));",
+                  "if (res && res.token) {",
+                  "  pm.collectionVariables.set('token', res.token);",
+                  "  console.log('token stashed (len)', res.token.length);",
+                  "}",
+                  "const rid = pm.response.headers.get('x-request-id');",
+                  "if (rid) pm.collectionVariables.set('requestId', rid);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{userEmail}}\",\n  \"password\": \"{{userPassword}}\"\n}"
+            },
+            "url": { "raw": "{{gatewayUrl}}/auth/login", "host": ["{{gatewayUrl}}"], "path": ["auth", "login"] }
+          }
+        },
+        {
+          "name": "Me — GET /users/{{userId}} (auth required)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no passwordHash in response', () => pm.expect(pm.response.json().passwordHash).to.be.undefined);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{token}}" }
+            ],
+            "url": { "raw": "{{gatewayUrl}}/users/{{userId}}", "host": ["{{gatewayUrl}}"], "path": ["users", "{{userId}}"] }
+          }
+        },
+        {
+          "name": "Unauthorized — GET /users without token (expect 401)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 401', () => pm.response.to.have.status(401));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{gatewayUrl}}/users", "host": ["{{gatewayUrl}}"], "path": ["users"] }
+          }
+        },
+        {
+          "name": "Spoof attempt — client x-user-id is stripped",
+          "description": "Send a forged x-user-id header; the gateway must overwrite it from the JWT before forwarding. Inspect logs: the order-service should see your real userId, not 99999.",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{token}}" },
+              { "key": "x-user-id", "value": "99999" },
+              { "key": "x-user-role", "value": "ADMIN" }
+            ],
+            "url": { "raw": "{{gatewayUrl}}/users/{{userId}}", "host": ["{{gatewayUrl}}"], "path": ["users", "{{userId}}"] }
+          }
+        },
+        {
+          "name": "Create restaurant (via gateway)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const res = pm.response.json();",
+                  "pm.test('status 201', () => pm.response.to.have.status(201));",
+                  "if (res && res.id) pm.collectionVariables.set('restaurantId', res.id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{token}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"ownerId\": {{userId}},\n  \"name\": \"Pizza Place\",\n  \"address\": \"1 Main St\",\n  \"isOpen\": true\n}"
+            },
+            "url": { "raw": "{{gatewayUrl}}/restaurants", "host": ["{{gatewayUrl}}"], "path": ["restaurants"] }
+          }
+        },
+        {
+          "name": "Create menu item (via gateway)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const res = pm.response.json();",
+                  "pm.test('status 201', () => pm.response.to.have.status(201));",
+                  "if (res && res.id) pm.collectionVariables.set('menuItemId', res.id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{token}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Margherita\",\n  \"description\": \"Tomato, mozzarella, basil\",\n  \"priceCents\": 1299,\n  \"isAvailable\": true\n}"
+            },
+            "url": {
+              "raw": "{{gatewayUrl}}/restaurants/{{restaurantId}}/menu-items",
+              "host": ["{{gatewayUrl}}"],
+              "path": ["restaurants", "{{restaurantId}}", "menu-items"]
+            }
+          }
+        },
+        {
+          "name": "Create order (via gateway — triggers full saga)",
+          "description": "POST /orders fans out: order-service calls user-service + restaurant-service over HTTP (Phase 1), publishes order.created to RabbitMQ (Phase 3), payment-service charges + publishes payment.succeeded (Phase 4), order-service flips to CONFIRMED, notification-service writes rows for every event. The x-request-id stamped by the gateway is propagated across all of it — grep it in the central log.",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// supply our own correlation id so it's easy to grep later",
+                  "const rid = 'pm-' + Math.random().toString(36).slice(2, 10);",
+                  "pm.collectionVariables.set('requestId', rid);",
+                  "pm.request.headers.upsert({ key: 'x-request-id', value: rid });",
+                  "console.log('x-request-id =', rid, '   docker compose logs --no-color | grep', rid);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const res = pm.response.json();",
+                  "pm.test('status 201', () => pm.response.to.have.status(201));",
+                  "pm.test('returns order id', () => pm.expect(res.id).to.exist);",
+                  "pm.test('gateway echoed our x-request-id', () => {",
+                  "  pm.expect(pm.response.headers.get('x-request-id')).to.equal(pm.collectionVariables.get('requestId'));",
+                  "});",
+                  "pm.test('totalCents matches snapshotted item prices', () => {",
+                  "  const sum = (res.items || []).reduce((s, i) => s + i.priceCentsSnapshot * i.quantity, 0);",
+                  "  pm.expect(res.totalCents).to.equal(sum);",
+                  "});",
+                  "if (res && res.id) pm.collectionVariables.set('orderId', res.id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{token}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"customerId\": {{userId}},\n  \"restaurantId\": {{restaurantId}},\n  \"items\": [\n    { \"menuItemId\": {{menuItemId}}, \"quantity\": 2 }\n  ]\n}"
+            },
+            "url": { "raw": "{{gatewayUrl}}/orders", "host": ["{{gatewayUrl}}"], "path": ["orders"] }
+          }
+        },
+        {
+          "name": "Get order (poll until CONFIRMED — saga complete)",
+          "description": "Hit this a couple of times after Create order. Status should walk PENDING → AWAITING_PAYMENT → CONFIRMED as the events flow through RabbitMQ.",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const res = pm.response.json();",
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "console.log('order status =', res.status);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": { "raw": "{{gatewayUrl}}/orders/{{orderId}}", "host": ["{{gatewayUrl}}"], "path": ["orders", "{{orderId}}"] }
+          }
+        },
+        {
+          "name": "List notifications for this order (saga side-effect)",
+          "description": "Should show three rows: order.created, payment.succeeded, order.confirmed.",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": { "raw": "{{gatewayUrl}}/notifications", "host": ["{{gatewayUrl}}"], "path": ["notifications"] }
+          }
+        },
+        {
+          "name": "List payments for this order",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": {
+              "raw": "{{gatewayUrl}}/payments?orderId={{orderId}}",
+              "host": ["{{gatewayUrl}}"],
+              "path": ["payments"],
+              "query": [{ "key": "orderId", "value": "{{orderId}}" }]
+            }
+          }
+        },
+        {
+          "name": "Invalid token (expect 401)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 401', () => pm.response.to.have.status(401));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer not-a-real-token" }],
+            "url": { "raw": "{{gatewayUrl}}/orders", "host": ["{{gatewayUrl}}"], "path": ["orders"] }
+          }
+        },
+        {
+          "name": "Unknown route (expect 502/404 from gateway)",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": { "raw": "{{gatewayUrl}}/does-not-exist", "host": ["{{gatewayUrl}}"], "path": ["does-not-exist"] }
+          }
+        }
+      ]
+    },
     {
       "name": "user-service",
       "item": [

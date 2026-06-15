@@ -356,27 +356,32 @@ The earlier the better — retrofitting hurts.
 - **CI/CD**: GitHub Actions / GitLab CI; one pipeline per service; `prisma migrate deploy` in the release step.
 - **Container orchestration**: docker-compose for dev; Kubernetes (or ECS) for prod with HPA on each service.
 
-### 9b.8. From here → there: a realistic phasing plan
+### 9b.8. Active roadmap — three skill-focused phases
 
-You have ~10–15% of the marketplace today (the order-flow spine). To get to a v1 marketplace, here's the order I'd actually do the work — each phase delivers a usable increment.
+The 13-phase marketplace plan above is the **full** picture. Most of it (Phases 10, 11, 14, 15, 16, 18, 19, 20 — the customer history UI, owner onboarding, reviews, promos, settlements, admin dashboard, live tracking, compliance) is *business-feature* work that reuses patterns we already have. The phases below are the **engineering-skill** subset — each teaches a pattern that doesn't depend on the food-ordering domain and that production systems get wrong constantly.
 
-| Phase | Theme | Concrete deliverables | Effort (solo) |
+| Phase | Theme | What it teaches | Status |
 |---|---|---|---|
-| **8** | **Authorization** | per-route RBAC + ownership checks across all services; `ADMIN` role bypass; rate limiting at gateway | 1–2 weeks |
-| **9** | **Real money + real messages** | Stripe/SSLCommerz integration with webhooks; real email (Resend/SES) + SMS (Twilio/local) in notification-service; idempotency keys; outbox pattern | 3–4 weeks |
-| **10** | **Customer order history + receipts** | `GET /orders/me`, payment + notification summaries; cart endpoints; reorder | 1–2 weeks |
-| **11** | **Restaurant onboarding + owner dashboard surface** | `RESTAURANT_OWNER` enforcement, draft/submitted/approved state machine, document upload via catalog-media-service, admin approval queue | 2–3 weeks |
-| **12** | **delivery-service** | agents, KYC, online/offline, naive nearest-driver assignment, location pings, status updates | 3–4 weeks |
-| **13** | **Search + browse** | search-service with Meilisearch; restaurant + item indexing on events; geo filter ("near me") | 2 weeks |
-| **14** | **Reviews + ratings** | review-service; aggregate stars on restaurant; surface on search | 1–2 weeks |
-| **15** | **Promotions** | promo-service: coupons, % vs flat, min order, expiry; discount calc step in order-service | 2 weeks |
-| **16** | **Settlement + payouts** | settlement-service nightly batch; payout records; manual bank file export at v1 | 2–3 weeks |
-| **17** | **Observability + ops** | OpenTelemetry traces, Loki/Grafana logs, Prometheus metrics, on-call alert rules | 2 weeks |
-| **18** | **Admin dashboard** | admin-bff (or direct), operations + financial + moderation + onboarding queues | 3–4 weeks |
-| **19** | **Live tracking** | WebSocket/SSE for order status + driver location; map on customer + admin | 2 weeks |
-| **20** | **Compliance hardening** | audit-service, GDPR-style data export/delete, PCI scope review, backups + DR runbook | 3–4 weeks |
+| **8** | **Authorization** — RBAC + ownership + gateway rate-limit | header-driven authz, per-resource ownership checks, sliding-window rate limiting | active |
+| **9** | **Outbox + idempotency** — atomic event publish, idempotency keys, idempotent consumers (skip real Stripe; fake-provider webhook caller) | the #1 production correctness pattern; transactional outbox, dedup tables, webhook signature verification | active |
+| **17** | **Observability** — OpenTelemetry traces (Jaeger), Loki+Promtail logs, Prometheus metrics+RED, Grafana dashboards | the "I can't ship to prod without this" stack |  active |
 
-Total realistic effort to a thin but functional v1 marketplace: **~9–12 months solo, or ~3–5 months with a team of 3–4.** Frontend (4 actor apps) is on top of this — typically the larger time sink.
+Deferred (revisit only if the project becomes more than a learning exercise):
+
+| Phase | Reason for deferral |
+|---|---|
+| 10 — order history + receipts | CRUD on existing models; no new pattern |
+| 11 — restaurant onboarding | another state machine (we've built one) |
+| 12 — delivery-service | high-value skill (geo + assignment) but large; valid if there's a real driver-app need |
+| 13 — search-service / CQRS | high-value skill; defer unless you want to learn Meilisearch/Elasticsearch |
+| 14 — reviews | CRUD |
+| 15 — promos | business rules |
+| 16 — settlement | cron + reporting |
+| 18 — admin dashboard | frontend |
+| 19 — live tracking | WebSockets — one focused day, can revisit |
+| 20 — compliance | discipline more than skill |
+
+Total active scope: **~5–6 weeks solo**. After Phases 8, 9, and 17 land, the codebase covers every pattern a senior backend engineer is expected to have hands-on experience with. Continuing past that point teaches *more food-ordering features*, not more *engineering*.
 
 ### 9b.9. What this **doesn't** address (be honest)
 

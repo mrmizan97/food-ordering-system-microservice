@@ -8,13 +8,26 @@ A learning project: a food-ordering system built as microservices, from raw fund
 
 | Service | Port | Owns |
 |---|---|---|
-| user-service | 4001 | accounts |
-| restaurant-service | 4002 | menus, items, prices (later) |
-| order-service | 4003 | orders (later) |
-| payment-service | 4004 | charges, refunds (later) |
-| notification-service | 4005 | notifications (later) |
+| api-gateway | 4000 | the **only public ingress**; verifies JWTs at the edge, forwards `x-user-id` / `x-user-role` downstream, strips spoofed identity headers, rate-limits abuse |
+| user-service | 4001 | accounts, auth (`/auth/register`, `/auth/login`), `/users/me` |
+| restaurant-service | 4002 | restaurants, menus, items, prices, availability |
+| order-service | 4003 | orders, items, status lifecycle (the saga orchestrator) |
+| payment-service | 4004 | charges, refunds — fake provider with random failures, drives saga compensation |
+| notification-service | 4005 | inbound event consumer → notification rows (no real email/SMS yet) |
 
-Each service has its **own database** — services never share tables, only talk over HTTP/messaging.
+Each service has its **own database** — services never share tables, only talk over HTTP and RabbitMQ events. All five domain services are compose-network-only since Phase 7; clients reach them through the gateway on `:4000`.
+
+## Where the project is
+
+**Phases 0–7 complete** (raw service → cross-service sync → resilience → events → saga → gateway → docker → edge auth + `/users/me`). The current focus is the **engineering-skill follow-ons**:
+
+| Phase | Theme | Status |
+|---|---|---|
+| **8** | Authorization (RBAC + ownership + gateway rate-limit) | in progress |
+| **9** | Outbox + idempotent consumers + idempotency keys (the patterns, not real Stripe) | planned |
+| **17** | Observability: OpenTelemetry → Jaeger; Loki + Promtail; Prometheus + Grafana | planned |
+
+These three were picked because each teaches a pattern that doesn't depend on the food-ordering domain — they transfer to any backend system. The full target-architecture plan for a "Foodpanda-like" marketplace is in [docs/ARCHITECTURE.md §9b](docs/ARCHITECTURE.md). The skill-only ordering and trade-offs are in §9b.8.
 
 ## Run a service (manual, local Postgres)
 

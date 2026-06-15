@@ -5,10 +5,11 @@ import { prisma } from './config/db'
 import { close as closeEvents, connect as connectEvents } from './events/connection'
 import { startConsumer } from './events/consumer'
 import { handleEvent } from './events/handlers'
+import { log } from './observability/logger'
 
 const app = createApp()
 const server = app.listen(env.PORT, () => {
-  console.log(`notification-service listening on http://localhost:${env.PORT}`)
+  log().info({ port: env.PORT }, 'notification-service listening')
 })
 
 // Phase 3 + 4 — bind to every event we want to record. Each one becomes one
@@ -23,13 +24,13 @@ if (env.RABBITMQ_URL) {
         handler: handleEvent,
       })
     } catch (err) {
-      console.warn('[events] giving up on RabbitMQ:', (err as Error).message)
+      log().warn({ err: (err as Error).message }, 'giving up on RabbitMQ')
     }
   })()
 }
 
 async function shutdown(signal: string) {
-  console.log(`[${signal}] shutting down...`)
+  log().info({ signal }, 'shutting down')
   server.close(async () => {
     await closeEvents()
     await prisma.$disconnect()

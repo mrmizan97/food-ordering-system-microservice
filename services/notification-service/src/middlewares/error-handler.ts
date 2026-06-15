@@ -2,8 +2,9 @@
 import type { Request, Response, NextFunction } from 'express'
 import { Prisma } from '@prisma/client'
 import { HttpError } from '../utils/http-error'
+import { log } from '../observability/logger'
 
-export function errorHandler(err: unknown, req: Request, res: Response, _next: NextFunction) {
+export function errorHandler(err: unknown, _req: Request, res: Response, _next: NextFunction) {
   if (err instanceof HttpError) {
     return res.status(err.status).json({ error: err.message })
   }
@@ -18,6 +19,6 @@ export function errorHandler(err: unknown, req: Request, res: Response, _next: N
     if (err.code === 'P2002') return res.status(409).json({ error: 'unique constraint violation' })
   }
 
-  console.error(`[${req.id}] unhandled error:`, err)
+  log().error({ err: err instanceof Error ? err.message : String(err) }, 'unhandled error')
   res.status(500).json({ error: 'internal server error' })
 }

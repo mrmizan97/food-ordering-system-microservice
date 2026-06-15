@@ -24,7 +24,7 @@ distributed consistency — by feeling each problem before adopting the tool tha
 | **order-service** | 4003 | `foodrush_orders` | orders, order items, order status lifecycle (the orchestrator) |
 | **payment-service** | 4004 | `foodrush_payments` | charges, refunds (fake provider) |
 | **notification-service** | 4005 | `foodrush_notifications` *(or none)* | consumes events, sends fake email/SMS (logs) |
-| **api-gateway** | 4000 | — | single public entry point, routes to services via `gateway/services.json`; verifies the JWT at the edge and forwards `x-user-id` / `x-user-role` downstream |
+| **api-gateway** | 4000 | — | single public entry point; the route table in `gateway/services.json` is the **public API contract** — only client-facing prefixes are exposed (`/auth`, `/users`, `/restaurants`, `/menu-items`, `/orders`). Internal-only resources (`/payments`, `/notifications`) are populated by the saga and are not in the table. Gateway verifies the JWT at the edge and forwards `x-user-id` / `x-user-role` downstream |
 
 All databases live in the **one local PostgreSQL instance** — separate databases enforce the "no shared tables" rule without needing separate servers.
 
@@ -159,11 +159,11 @@ All five services follow the **same layered shape** — `config/`, `middlewares/
 
 **Current position:** Phases 0–7 complete — the build roadmap is done.
 
-All services pass their full test suites (173 tests total, prisma + amqplib mocked — no DB or broker needed):
+All services pass their full test suites (180 tests total, prisma + amqplib mocked — no DB or broker needed):
 
 | Service | Port | Tests |
 |---|---|---|
-| user-service | 4001 | 24 (15 crud + 9 auth) |
+| user-service | 4001 | 31 (15 crud + 9 auth + 7 /users/me) |
 | restaurant-service | 4002 | 25 |
 | order-service | 4003 | 63 (31 orders + 5 retry + 7 breaker + 13 http composition + 7 saga) |
 | payment-service | 4004 | 21 (17 crud + 4 event handler) |

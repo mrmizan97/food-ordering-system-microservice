@@ -366,22 +366,27 @@ The 13-phase marketplace plan above is the **full** picture. Most of it (Phases 
 | **9** | **Outbox + idempotency** — atomic event publish, idempotency keys, idempotent consumers (skip real Stripe; fake-provider webhook caller) | the #1 production correctness pattern; transactional outbox, dedup tables, webhook signature verification | active |
 | **17** | **Observability** — OpenTelemetry traces (Jaeger), Loki+Promtail logs, Prometheus metrics+RED, Grafana dashboards | the "I can't ship to prod without this" stack |  active |
 
-Deferred (revisit only if the project becomes more than a learning exercise):
+**Queued next** (after 8/9/17 — each is its own focused session, not bundled into the same diff):
 
-| Phase | Reason for deferral |
+| Phase | Why it's queued, not deferred |
+|---|---|
+| **12 — delivery-service** | New service: agents + KYC state machine, online/offline, Postgres `earthdistance` or Redis `GEO` for nearest-driver assignment, location pings, assignment state machine. Plan: simulate drivers with a script — don't build a driver app. ~1 dedicated session. |
+| **13 — search-service (CQRS)** | New read-only service backed by Meilisearch. Consumes `restaurant.created`, `menu.item.changed`, `restaurant.approved`. Read-store denormalization. ~1 dedicated session. |
+| **19 — live tracking (WebSockets/SSE)** | Small. Order status push to customers + driver location stream. Fits in a half-session after 12 lands. |
+| **20 — audit + secrets + backups** | `audit-service` as an append-only consumer of every money/auth/state-change event. Vault/SSM-style secret loading. PITR-ready `pg_basebackup`. ~1 dedicated session. Worth doing **last** so it covers everything 8–19 built. |
+
+Deferred (revisit only if this becomes more than a practice project):
+
+| Phase | Reason |
 |---|---|
 | 10 — order history + receipts | CRUD on existing models; no new pattern |
-| 11 — restaurant onboarding | another state machine (we've built one) |
-| 12 — delivery-service | high-value skill (geo + assignment) but large; valid if there's a real driver-app need |
-| 13 — search-service / CQRS | high-value skill; defer unless you want to learn Meilisearch/Elasticsearch |
+| 11 — restaurant onboarding | another state machine (already learned) |
 | 14 — reviews | CRUD |
 | 15 — promos | business rules |
 | 16 — settlement | cron + reporting |
-| 18 — admin dashboard | frontend |
-| 19 — live tracking | WebSockets — one focused day, can revisit |
-| 20 — compliance | discipline more than skill |
+| 18 — admin dashboard | frontend work |
 
-Total active scope: **~5–6 weeks solo**. After Phases 8, 9, and 17 land, the codebase covers every pattern a senior backend engineer is expected to have hands-on experience with. Continuing past that point teaches *more food-ordering features*, not more *engineering*.
+Total active scope: **~5–6 weeks** for 8 + 9 + 17 alone; **~3 months** if 12, 13, 19, 20 land after that. The first three are foundational — every queued phase assumes authz, reliable events, and observability exist. After all seven land, the codebase covers every pattern a senior backend engineer is expected to have hands-on experience with. Continuing past that point teaches *more food-ordering features*, not more *engineering*.
 
 ### 9b.9. What this **doesn't** address (be honest)
 

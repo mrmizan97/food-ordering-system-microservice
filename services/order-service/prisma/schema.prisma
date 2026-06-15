@@ -50,3 +50,44 @@ enum OrderStatus {
   DELIVERED
   CANCELLED
 }
+
+// Phase 9 — transactional outbox.
+// Same DB tx as the Order write. A background relay (publisher.ts) drains rows
+// in createdAt order and marks them sent. Replaces Phase 3's best-effort publish().
+model OutboxEvent {
+  id          Int       @id @default(autoincrement())
+  eventId     String    @unique // UUID; stable across redeliveries — consumers dedup on it
+  type        String    // routing key, e.g. "order.created"
+  payload     Json
+  requestId   String?
+  createdAt   DateTime  @default(now())
+  sentAt      DateTime?
+  attempts    Int       @default(0)
+  lastError   String?
+
+  @@index([sentAt, createdAt])
+}
+
+// Phase 9 — idempotent consumer ledger.
+// Every incoming event's eventId is recorded BEFORE the side-effect runs. A duplicate
+// redelivery sees the row and exits early — protects the saga from double transitions.
+model ProcessedEvent {
+  eventId     String   @id
+  type        String
+  processedAt DateTime @default(now())
+}
+
+// Phase 9 — request-level idempotency for POST /orders.
+// (Idempotency-Key header → cached response so a retried POST returns the same order
+// instead of creating a second one.)
+model IdempotencyKey {
+  key         String   @id
+  method      String
+  path        String
+  callerId    Int
+  statusCode  Int
+  responseBody Json
+  createdAt   DateTime @default(now())
+
+  @@index([createdAt])
+}

@@ -12,18 +12,23 @@
 import request from 'supertest'
 import type { Test as SupertestTest } from 'supertest'
 
-jest.mock('../src/config/db', () => ({
-  prisma: {
+jest.mock('../src/config/db', () => {
+  const prisma: Record<string, unknown> = {
     order: {
       create: jest.fn(),
       findMany: jest.fn(),
       findUnique: jest.fn(),
       update: jest.fn(),
     },
+    outboxEvent: { create: jest.fn() },
+    idempotencyKey: { findUnique: jest.fn(), create: jest.fn() },
+    processedEvent: { create: jest.fn() },
     $queryRaw: jest.fn(),
     $disconnect: jest.fn(),
-  },
-}))
+  }
+  prisma.$transaction = jest.fn((cb: (tx: unknown) => Promise<unknown>) => cb(prisma))
+  return { prisma }
+})
 
 jest.mock('../src/clients/user-service.client', () => ({
   userServiceClient: { getUser: jest.fn() },
@@ -36,8 +41,8 @@ jest.mock('../src/clients/restaurant-service.client', () => ({
   },
 }))
 
-jest.mock('../src/events/publisher', () => ({
-  publish: jest.fn(),
+jest.mock('../src/events/outbox', () => ({
+  enqueueOutbox: jest.fn().mockResolvedValue('test-event-id'),
 }))
 
 import { createApp } from '../src/app'
@@ -137,8 +142,7 @@ describe('POST /orders — role enforcement + customerId anti-spoofing', () => {
     mockedUser.getUser.mockResolvedValueOnce({ ...sampleCustomer, id: CUSTOMER_ID })
     mockedRestaurant.getRestaurant.mockResolvedValueOnce(sampleRestaurant)
     mockedRestaurant.getMenuItem.mockResolvedValueOnce(sampleMenuItem)
-    mocked.order.create.mockResolvedValueOnce({ ...persistedOrder, status: 'PENDING' })
-    mocked.order.update.mockResolvedValueOnce({ ...persistedOrder, status: 'AWAITING_PAYMENT' })
+    mocked.order.create.mockResolvedValueOnce({ ...persistedOrder, status: 'AWAITING_PAYMENT' })
 
     // caller id=1; body lies with customerId=999 — service must persist 1
     await authed(

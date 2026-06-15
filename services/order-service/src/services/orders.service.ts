@@ -15,7 +15,7 @@ import { UpstreamError } from '../clients/http'
 import { BadRequest, Conflict, NotFound, ServiceUnavailable } from '../utils/http-error'
 import { canTransition } from './order-status'
 import type { CreateOrderInput } from '../schemas/orders.schema'
-import { publish } from '../events/publisher'
+import { enqueueOutbox } from '../events/outbox'
 
 interface CreateOrderContext {
   requestId?: string
@@ -67,42 +67,38 @@ export const ordersService = {
 
       const totalCents = priced.reduce((sum, i) => sum + i.priceCentsSnapshot * i.quantity, 0)
 
-      const created = await prisma.order.create({
-        data: {
-          customerId: input.customerId,
-          restaurantId: input.restaurantId,
-          totalCents,
-          items: { create: priced },
-        },
-        include: { items: true },
-      })
-
-      // Phase 4 — the saga is now end-to-end: we publish order.created, payment reacts,
-      // and we'll consume payment.succeeded/failed to transition CONFIRMED or CANCELLED.
-      // For that final transition to be LEGAL (per the §6 state machine) the order must
-      // already be in AWAITING_PAYMENT — so advance it here, right after persisting,
-      // before announcing to the rest of the system.
-      const order = await prisma.order.update({
-        where: { id: created.id },
-        data: { status: 'AWAITING_PAYMENT' },
-        include: { items: true },
-      })
-
-      // Phase 3 — tell the world an order exists. Payment + notification listen for this.
-      // publish() never throws — if RabbitMQ is down we log and move on; the order is safe.
-      publish(
-        {
-          type: 'order.created',
-          payload: {
-            orderId: order.id,
-            customerId: order.customerId,
-            restaurantId: order.restaurantId,
-            totalCents: order.totalCents,
-            recipient: customer.email,
+      // Phase 9 — single DB transaction:
+      //   1. create the Order in AWAITING_PAYMENT (saga §6 requires this state)
+      //   2. enqueue the order.created event in the outbox table
+      // Either both happen or neither does — the broker is no longer in the
+      // commit path, so a process crash or broker outage cannot lose the event.
+      const order = await prisma.$transaction(async (tx) => {
+        const created = await tx.order.create({
+          data: {
+            customerId: input.customerId,
+            restaurantId: input.restaurantId,
+            totalCents,
+            status: 'AWAITING_PAYMENT',
+            items: { create: priced },
           },
-        },
-        ctx.requestId,
-      )
+          include: { items: true },
+        })
+        await enqueueOutbox(
+          tx,
+          {
+            type: 'order.created',
+            payload: {
+              orderId: created.id,
+              customerId: created.customerId,
+              restaurantId: created.restaurantId,
+              totalCents: created.totalCents,
+              recipient: customer.email,
+            },
+          },
+          ctx.requestId,
+        )
+        return created
+      })
 
       return order
     } catch (err) {
@@ -144,6 +140,84 @@ export const ordersService = {
       where: { id },
       data: { status: next },
       include: { items: true },
+    })
+  },
+
+  /**
+   * Phase 9 — saga-only: transition AWAITING_PAYMENT → CONFIRMED **and** enqueue
+   * order.confirmed in the same DB tx. Returns the updated order, or `null` if the
+   * order was already in CONFIRMED (idempotent redelivery — no second event).
+   *
+   * Other illegal moves still throw Conflict so the consumer can swallow it.
+   */
+  async confirmAndAnnounce(
+    id: number,
+    inboundEventId?: string,
+    requestId?: string,
+  ) {
+    return prisma.$transaction(async (tx) => {
+      // Phase 9 — idempotent consumer ledger: record the inbound eventId BEFORE
+      // the side effect. A duplicate redelivery hits the PK and we treat that
+      // as "already processed" and bail.
+      if (inboundEventId) {
+        try {
+          await tx.processedEvent.create({
+            data: { eventId: inboundEventId, type: 'payment.succeeded' },
+          })
+        } catch {
+          // unique violation — duplicate; nothing to do
+          return null
+        }
+      }
+      const current = await tx.order.findUnique({ where: { id } })
+      if (!current) throw NotFound('order not found')
+      if (current.status === 'CONFIRMED') return null
+      if (!canTransition(current.status, 'CONFIRMED')) {
+        throw Conflict(`cannot transition order from ${current.status} to CONFIRMED`)
+      }
+      const updated = await tx.order.update({
+        where: { id },
+        data: { status: 'CONFIRMED' },
+        include: { items: true },
+      })
+      await enqueueOutbox(
+        tx,
+        {
+          type: 'order.confirmed',
+          payload: { orderId: updated.id, restaurantId: updated.restaurantId },
+        },
+        requestId,
+      )
+      return updated
+    })
+  },
+
+  /**
+   * Phase 9 — saga compensation path. Same idempotent shape as confirmAndAnnounce:
+   * record inbound eventId in the same tx as the status transition.
+   */
+  async cancelFromPaymentFailure(id: number, inboundEventId?: string) {
+    return prisma.$transaction(async (tx) => {
+      if (inboundEventId) {
+        try {
+          await tx.processedEvent.create({
+            data: { eventId: inboundEventId, type: 'payment.failed' },
+          })
+        } catch {
+          return null
+        }
+      }
+      const current = await tx.order.findUnique({ where: { id } })
+      if (!current) throw NotFound('order not found')
+      if (current.status === 'CANCELLED') return null
+      if (!canTransition(current.status, 'CANCELLED')) {
+        throw Conflict(`cannot transition order from ${current.status} to CANCELLED`)
+      }
+      return tx.order.update({
+        where: { id },
+        data: { status: 'CANCELLED' },
+        include: { items: true },
+      })
     })
   },
 }

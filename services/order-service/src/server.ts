@@ -5,6 +5,7 @@ import { prisma } from './config/db'
 import { close as closeEvents, connect as connectEvents } from './events/connection'
 import { startConsumer } from './events/consumer'
 import { handlePaymentEvent } from './events/handlers'
+import { startOutboxRelay, stopOutboxRelay } from './events/relay'
 
 const app = createApp()
 const server = app.listen(env.PORT, () => {
@@ -23,6 +24,8 @@ if (env.RABBITMQ_URL) {
         routingKeys: ['payment.succeeded', 'payment.failed'],
         handler: handlePaymentEvent,
       })
+      // Phase 9 — drain the OutboxEvent table. Polling; LISTEN/NOTIFY is the prod swap.
+      startOutboxRelay()
     } catch (err) {
       console.warn('[events] giving up on RabbitMQ:', (err as Error).message)
     }
@@ -32,6 +35,7 @@ if (env.RABBITMQ_URL) {
 async function shutdown(signal: string) {
   console.log(`[${signal}] shutting down...`)
   server.close(async () => {
+    await stopOutboxRelay()
     await closeEvents()
     await prisma.$disconnect()
     process.exit(0)

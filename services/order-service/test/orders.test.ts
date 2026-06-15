@@ -13,18 +13,27 @@ type Role = 'CUSTOMER' | 'RESTAURANT_OWNER' | 'DELIVERY_AGENT' | 'ADMIN'
 const authed = (req: SupertestTest, id = 1, role: Role = 'CUSTOMER') =>
   req.set('x-user-id', String(id)).set('x-user-role', role)
 
-jest.mock('../src/config/db', () => ({
-  prisma: {
+// Phase 9 — prisma.$transaction is now used by orders.service.create and the saga.
+// The mock runs the callback with our existing mocked client so per-op asserts still work.
+jest.mock('../src/config/db', () => {
+  // explicit type — prisma references itself in $transaction's mock impl,
+  // so TS needs the hint to break the recursive inference.
+  const prisma: Record<string, unknown> = {
     order: {
       create: jest.fn(),
       findMany: jest.fn(),
       findUnique: jest.fn(),
       update: jest.fn(),
     },
+    outboxEvent: { create: jest.fn() },
+    idempotencyKey: { findUnique: jest.fn(), create: jest.fn() },
+    processedEvent: { create: jest.fn() },
     $queryRaw: jest.fn(),
     $disconnect: jest.fn(),
-  },
-}))
+  }
+  prisma.$transaction = jest.fn((cb: (tx: unknown) => Promise<unknown>) => cb(prisma))
+  return { prisma }
+})
 
 jest.mock('../src/clients/user-service.client', () => ({
   userServiceClient: { getUser: jest.fn() },
@@ -37,8 +46,11 @@ jest.mock('../src/clients/restaurant-service.client', () => ({
   },
 }))
 
-jest.mock('../src/events/publisher', () => ({
-  publish: jest.fn(),
+// Phase 9 — publishing is no longer fire-and-forget; the service enqueues into
+// the outbox, and a relay drains it later. Mock the enqueue helper so tests can
+// assert events were *enqueued* (the relay itself is covered by a dedicated test).
+jest.mock('../src/events/outbox', () => ({
+  enqueueOutbox: jest.fn().mockResolvedValue('test-event-id'),
 }))
 
 // import AFTER the mocks so the service picks up the mocked modules
@@ -47,7 +59,7 @@ import { prisma } from '../src/config/db'
 import { userServiceClient } from '../src/clients/user-service.client'
 import { restaurantServiceClient } from '../src/clients/restaurant-service.client'
 import { UpstreamError } from '../src/clients/http'
-import { publish } from '../src/events/publisher'
+import { enqueueOutbox } from '../src/events/outbox'
 
 const app = createApp()
 const mocked = prisma as unknown as {
@@ -57,14 +69,17 @@ const mocked = prisma as unknown as {
     findUnique: jest.Mock
     update: jest.Mock
   }
+  outboxEvent: { create: jest.Mock }
+  idempotencyKey: { findUnique: jest.Mock; create: jest.Mock }
   $queryRaw: jest.Mock
+  $transaction: jest.Mock
 }
 const mockedUser = userServiceClient as unknown as { getUser: jest.Mock }
 const mockedRestaurant = restaurantServiceClient as unknown as {
   getRestaurant: jest.Mock
   getMenuItem: jest.Mock
 }
-const mockedPublish = publish as jest.Mock
+const mockedEnqueue = enqueueOutbox as jest.Mock
 
 const sampleCustomer = {
   id: 1,
@@ -159,9 +174,9 @@ describe('POST /orders', () => {
     mockedRestaurant.getMenuItem
       .mockResolvedValueOnce(sampleMenuItemA)
       .mockResolvedValueOnce(sampleMenuItemB)
-    mocked.order.create.mockResolvedValueOnce(sampleOrder)
-    // Phase 4 auto-advance: after persist we update PENDING → AWAITING_PAYMENT
-    mocked.order.update.mockResolvedValueOnce({ ...sampleOrder, status: 'AWAITING_PAYMENT' })
+    // Phase 9 — single tx now writes the order directly in AWAITING_PAYMENT,
+    // no follow-up order.update needed.
+    mocked.order.create.mockResolvedValueOnce({ ...sampleOrder, status: 'AWAITING_PAYMENT' })
 
     const res = await authed(request(app).post('/orders').send(validBody))
 
@@ -173,6 +188,7 @@ describe('POST /orders', () => {
         customerId: 1,
         restaurantId: 10,
         totalCents: 999 * 2 + 399 * 1,
+        status: 'AWAITING_PAYMENT',
         items: {
           create: [
             {
@@ -266,9 +282,7 @@ describe('POST /orders', () => {
     mockedRestaurant.getMenuItem
       .mockResolvedValueOnce(sampleMenuItemA)
       .mockResolvedValueOnce(sampleMenuItemB)
-    mocked.order.create.mockResolvedValueOnce(sampleOrder)
-    // Phase 4 auto-advance: after persist we update PENDING → AWAITING_PAYMENT
-    mocked.order.update.mockResolvedValueOnce({ ...sampleOrder, status: 'AWAITING_PAYMENT' })
+    mocked.order.create.mockResolvedValueOnce({ ...sampleOrder, status: 'AWAITING_PAYMENT' })
 
     await authed(request(app).post('/orders').send({ ...validBody, totalCents: 1 }))
 
@@ -277,20 +291,19 @@ describe('POST /orders', () => {
     expect(passedData).not.toHaveProperty('total')
   })
 
-  it('publishes order.created after the order is persisted (Phase 3)', async () => {
+  it('Phase 9 — enqueues order.created in the outbox after the order is persisted (no direct broker publish)', async () => {
     mockedUser.getUser.mockResolvedValueOnce(sampleCustomer)
     mockedRestaurant.getRestaurant.mockResolvedValueOnce(sampleRestaurant)
     mockedRestaurant.getMenuItem
       .mockResolvedValueOnce(sampleMenuItemA)
       .mockResolvedValueOnce(sampleMenuItemB)
-    mocked.order.create.mockResolvedValueOnce(sampleOrder)
-    // Phase 4 auto-advance: after persist we update PENDING → AWAITING_PAYMENT
-    mocked.order.update.mockResolvedValueOnce({ ...sampleOrder, status: 'AWAITING_PAYMENT' })
+    mocked.order.create.mockResolvedValueOnce({ ...sampleOrder, status: 'AWAITING_PAYMENT' })
 
     const res = await authed(request(app).post('/orders').send(validBody))
     expect(res.status).toBe(201)
-    expect(mockedPublish).toHaveBeenCalledTimes(1)
-    expect(mockedPublish).toHaveBeenCalledWith(
+    expect(mockedEnqueue).toHaveBeenCalledTimes(1)
+    expect(mockedEnqueue).toHaveBeenCalledWith(
+      expect.anything(), // tx client
       {
         type: 'order.created',
         payload: {
@@ -305,35 +318,32 @@ describe('POST /orders', () => {
     )
   })
 
-  it('does NOT publish when the order creation fails (validation rejected upstream)', async () => {
+  it('does NOT enqueue when the order creation fails (validation rejected upstream)', async () => {
     mockedUser.getUser.mockResolvedValueOnce(null) // customer does not exist → BadRequest
     await authed(request(app).post('/orders').send(validBody))
     expect(mocked.order.create).not.toHaveBeenCalled()
-    expect(mockedPublish).not.toHaveBeenCalled()
+    expect(mockedEnqueue).not.toHaveBeenCalled()
   })
 
-  it('Phase 4 auto-advance: after create, order is moved to AWAITING_PAYMENT before order.created is published', async () => {
+  it('Phase 9 — order is created directly in AWAITING_PAYMENT inside the same tx as the outbox enqueue', async () => {
     mockedUser.getUser.mockResolvedValueOnce(sampleCustomer)
     mockedRestaurant.getRestaurant.mockResolvedValueOnce(sampleRestaurant)
     mockedRestaurant.getMenuItem
       .mockResolvedValueOnce(sampleMenuItemA)
       .mockResolvedValueOnce(sampleMenuItemB)
-    mocked.order.create.mockResolvedValueOnce(sampleOrder)
-    mocked.order.update.mockResolvedValueOnce({ ...sampleOrder, status: 'AWAITING_PAYMENT' })
+    mocked.order.create.mockResolvedValueOnce({ ...sampleOrder, status: 'AWAITING_PAYMENT' })
 
     const res = await authed(request(app).post('/orders').send(validBody))
 
     expect(res.status).toBe(201)
-    // body reflects the post-update state
     expect(res.body.status).toBe('AWAITING_PAYMENT')
-    // explicit update to AWAITING_PAYMENT, scoped by the new order's id
-    expect(mocked.order.update).toHaveBeenCalledWith({
-      where: { id: sampleOrder.id },
-      data: { status: 'AWAITING_PAYMENT' },
-      include: { items: true },
-    })
-    // publish happened (we already covered the payload shape in a prior test)
-    expect(mockedPublish).toHaveBeenCalledTimes(1)
+    // single create — no follow-up order.update
+    expect(mocked.order.update).not.toHaveBeenCalled()
+    // status passed to create directly (the saga §6 requires AWAITING_PAYMENT before publish)
+    expect(mocked.order.create.mock.calls[0][0].data.status).toBe('AWAITING_PAYMENT')
+    // outbox was enqueued in the same tx
+    expect(mocked.$transaction).toHaveBeenCalledTimes(1)
+    expect(mockedEnqueue).toHaveBeenCalledTimes(1)
   })
 })
 
@@ -520,9 +530,7 @@ describe('x-request-id (correlation middleware)', () => {
     mockedUser.getUser.mockResolvedValueOnce(sampleCustomer)
     mockedRestaurant.getRestaurant.mockResolvedValueOnce(sampleRestaurant)
     mockedRestaurant.getMenuItem.mockResolvedValueOnce(sampleMenuItemA)
-    mocked.order.create.mockResolvedValueOnce(sampleOrder)
-    // Phase 4 auto-advance: after persist we update PENDING → AWAITING_PAYMENT
-    mocked.order.update.mockResolvedValueOnce({ ...sampleOrder, status: 'AWAITING_PAYMENT' })
+    mocked.order.create.mockResolvedValueOnce({ ...sampleOrder, status: 'AWAITING_PAYMENT' })
 
     await authed(
       request(app)

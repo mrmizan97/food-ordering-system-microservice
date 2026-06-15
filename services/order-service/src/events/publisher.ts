@@ -1,40 +1,43 @@
-// Phase 3 — publish a domain event to the shared topic exchange.
+// Phase 3 — broker driver. Phase 9 — only the outbox relay calls this.
 //
-// "Persistent" + "mandatory" + the exchange being durable means a published message
-// survives a broker restart AND throws back at us if no queue is listening. Both flags
-// matter at a real production level; here they teach us why those flags exist.
+// Before Phase 9, business code called `publish()` directly after the DB write —
+// best-effort and lossy. Now the business code calls `enqueueOutbox(tx, event)`
+// in the same DB tx; the relay (relay.ts) reads OutboxEvent rows and calls
+// `publishOutboxMessage` here to actually hit RabbitMQ.
+//
+// `persistent: true` + a durable exchange mean a published message survives a
+// broker restart. The relay sets `messageId = eventId` so consumers can dedup
+// across redeliveries.
 import { EXCHANGE, type DomainEvent } from './contracts'
-import { getChannel, isConnected } from './connection'
+import { getChannel, isConnected as isChannelOpen } from './connection'
+
+export function isConnected(): boolean {
+  return isChannelOpen()
+}
 
 /**
- * Publish one event. The routing key is the event type ("order.created", etc.) so
- * each consumer can bind to exactly the patterns it cares about.
- *
- * Non-throwing by design: if RabbitMQ is down we log and move on. Reason: an order
- * was already persisted by the time we get here — losing the event is a smaller
- * problem than rolling back the order. Phase 4 will introduce an outbox table that
- * makes publish+commit atomic; for now this is fine.
- *
- * `requestId` (optional) rides as an AMQP message header so the same correlation id
- * stamped by the gateway threads through the async hop too — `docker compose logs |
- * grep <id>` should reconstruct the whole saga, not just the sync prefix.
+ * Synchronously enqueue a frame for the broker. amqplib returns false if its
+ * internal buffer is full — we throw so the relay can mark the row as failed
+ * and retry on the next tick. Real network errors surface on the connection
+ * (handled at the connection layer); here we only worry about backpressure
+ * and "channel not initialised".
  */
-export function publish(event: DomainEvent, requestId?: string): void {
-  if (!isConnected()) {
-    console.warn(`[events] not connected; dropped ${event.type}`)
-    return
-  }
-  try {
-    const channel = getChannel()
-    const body = Buffer.from(JSON.stringify(event.payload))
-    channel.publish(EXCHANGE, event.type, body, {
-      persistent: true,
-      contentType: 'application/json',
-      timestamp: Date.now(),
-      headers: requestId ? { 'x-request-id': requestId } : undefined,
-    })
-    if (requestId) console.log(`[${requestId}] publish ${event.type}`)
-  } catch (err) {
-    console.warn(`[events] publish failed for ${event.type}:`, (err as Error).message)
-  }
+export function publishOutboxMessage(
+  event: DomainEvent,
+  eventId: string,
+  requestId?: string,
+): void {
+  const channel = getChannel()
+  const body = Buffer.from(JSON.stringify(event.payload))
+  const headers: Record<string, string> = {}
+  if (requestId) headers['x-request-id'] = requestId
+  const ok = channel.publish(EXCHANGE, event.type, body, {
+    persistent: true,
+    contentType: 'application/json',
+    timestamp: Date.now(),
+    messageId: eventId, // consumer dedup key
+    headers: Object.keys(headers).length > 0 ? headers : undefined,
+  })
+  if (!ok) throw new Error('broker channel backpressure — try again')
+  if (requestId) console.log(`[${requestId}] outbox publish ${event.type} (${eventId})`)
 }

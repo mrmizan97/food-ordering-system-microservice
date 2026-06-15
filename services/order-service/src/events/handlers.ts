@@ -1,12 +1,17 @@
-// Phase 4 — the saga handler.
+// Phase 4 — the saga handler. Phase 9 — now writes through the outbox.
 //
 // This is the file the architecture's §6 calls "the order-service compensates
 // (cancels) when it hears payment.failed". Without it, an order that's been
 // awaiting payment would sit forever even after payment-service decided.
 //
 // Mapping (per ARCHITECTURE.md §5):
-//   payment.succeeded  →  order: AWAITING_PAYMENT → CONFIRMED   + publish order.confirmed
+//   payment.succeeded  →  order: AWAITING_PAYMENT → CONFIRMED   + enqueue order.confirmed
 //   payment.failed     →  order: AWAITING_PAYMENT → CANCELLED   (the compensation)
+//
+// Phase 9 change: `confirmAndAnnounce` does the status flip + outbox enqueue in
+// ONE Prisma transaction, so the announce can no longer be lost between commit
+// and publish. A duplicate redelivery sees `status === CONFIRMED` and exits
+// without a second outbox row (returns `null`).
 //
 // We swallow expected business errors so they don't pollute the log:
 //   - NotFound:   the order was deleted while waiting — nothing to do
@@ -15,24 +20,17 @@
 import { HttpError } from '../utils/http-error'
 import { ordersService } from '../services/orders.service'
 import type { DomainEvent } from './contracts'
-import { publish } from './publisher'
+import type { ConsumeContext } from './consumer'
 
-export async function handlePaymentEvent(event: DomainEvent, requestId?: string): Promise<void> {
+export async function handlePaymentEvent(
+  event: DomainEvent,
+  ctx: ConsumeContext = {},
+): Promise<void> {
   if (event.type === 'payment.succeeded') {
     try {
-      const order = await ordersService.updateStatus(event.payload.orderId, 'CONFIRMED')
-      // updateStatus returns the (possibly already-confirmed) order. Only publish
-      // order.confirmed if WE actually moved it — i.e. avoid re-announcing on a
-      // duplicate redelivery from RabbitMQ.
-      if (order && order.status === 'CONFIRMED') {
-        publish(
-          {
-            type: 'order.confirmed',
-            payload: { orderId: order.id, restaurantId: order.restaurantId },
-          },
-          requestId,
-        )
-      }
+      // Phase 9 — single tx: dedup ledger + status → CONFIRMED + outbox enqueue.
+      // Returns null if the order was already CONFIRMED OR the eventId is a duplicate.
+      await ordersService.confirmAndAnnounce(event.payload.orderId, ctx.eventId, ctx.requestId)
     } catch (err) {
       swallowBusinessOrRethrow(err, 'payment.succeeded')
     }
@@ -41,7 +39,9 @@ export async function handlePaymentEvent(event: DomainEvent, requestId?: string)
 
   if (event.type === 'payment.failed') {
     try {
-      await ordersService.updateStatus(event.payload.orderId, 'CANCELLED')
+      // Phase 9 — single tx: dedup ledger + status → CANCELLED (no outbox; nothing
+      // downstream needs to react that wasn't already told by the original payment.failed).
+      await ordersService.cancelFromPaymentFailure(event.payload.orderId, ctx.eventId)
     } catch (err) {
       swallowBusinessOrRethrow(err, 'payment.failed')
     }

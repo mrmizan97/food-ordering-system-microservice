@@ -2,7 +2,16 @@
 // network or database touched. Mirrors the structure of user-service/test/users.test.ts.
 
 import request from 'supertest'
+import type { Test as SupertestTest } from 'supertest'
 import { Prisma } from '@prisma/client'
+
+// helper for tests that need the gateway's identity headers — controllers enforce authz
+// off x-user-id/x-user-role, so a vanilla request would 401. The default below makes the
+// caller the same customer (id=1) as the order fixtures so happy-path tests just work;
+// authz-specific tests override the role and id.
+type Role = 'CUSTOMER' | 'RESTAURANT_OWNER' | 'DELIVERY_AGENT' | 'ADMIN'
+const authed = (req: SupertestTest, id = 1, role: Role = 'CUSTOMER') =>
+  req.set('x-user-id', String(id)).set('x-user-role', role)
 
 jest.mock('../src/config/db', () => ({
   prisma: {
@@ -154,7 +163,7 @@ describe('POST /orders', () => {
     // Phase 4 auto-advance: after persist we update PENDING → AWAITING_PAYMENT
     mocked.order.update.mockResolvedValueOnce({ ...sampleOrder, status: 'AWAITING_PAYMENT' })
 
-    const res = await request(app).post('/orders').send(validBody)
+    const res = await authed(request(app).post('/orders').send(validBody))
 
     expect(res.status).toBe(201)
     expect(res.body.totalCents).toBe(999 * 2 + 399 * 1)
@@ -181,9 +190,9 @@ describe('POST /orders', () => {
   })
 
   it('400 on invalid payload (Zod validator runs before any upstream call)', async () => {
-    const res = await request(app)
-      .post('/orders')
-      .send({ customerId: 0, restaurantId: -1, items: [] })
+    const res = await authed(
+      request(app).post('/orders').send({ customerId: 0, restaurantId: -1, items: [] }),
+    )
     expect(res.status).toBe(400)
     expect(res.body.error).toHaveProperty('customerId')
     expect(res.body.error).toHaveProperty('restaurantId')
@@ -194,7 +203,7 @@ describe('POST /orders', () => {
 
   it('400 when the customer does not exist (user-service returns null)', async () => {
     mockedUser.getUser.mockResolvedValueOnce(null)
-    const res = await request(app).post('/orders').send(validBody)
+    const res = await authed(request(app).post('/orders').send(validBody))
     expect(res.status).toBe(400)
     expect(res.body.error).toMatch(/customer .* does not exist/)
     expect(mockedRestaurant.getRestaurant).not.toHaveBeenCalled()
@@ -202,7 +211,7 @@ describe('POST /orders', () => {
 
   it('400 when the user exists but is not a CUSTOMER', async () => {
     mockedUser.getUser.mockResolvedValueOnce({ ...sampleCustomer, role: 'RESTAURANT_OWNER' })
-    const res = await request(app).post('/orders').send(validBody)
+    const res = await authed(request(app).post('/orders').send(validBody))
     expect(res.status).toBe(400)
     expect(res.body.error).toMatch(/not a customer/)
   })
@@ -210,7 +219,7 @@ describe('POST /orders', () => {
   it('400 when the restaurant does not exist', async () => {
     mockedUser.getUser.mockResolvedValueOnce(sampleCustomer)
     mockedRestaurant.getRestaurant.mockResolvedValueOnce(null)
-    const res = await request(app).post('/orders').send(validBody)
+    const res = await authed(request(app).post('/orders').send(validBody))
     expect(res.status).toBe(400)
     expect(res.body.error).toMatch(/restaurant .* does not exist/)
   })
@@ -218,7 +227,7 @@ describe('POST /orders', () => {
   it('409 when the restaurant is closed', async () => {
     mockedUser.getUser.mockResolvedValueOnce(sampleCustomer)
     mockedRestaurant.getRestaurant.mockResolvedValueOnce({ ...sampleRestaurant, isOpen: false })
-    const res = await request(app).post('/orders').send(validBody)
+    const res = await authed(request(app).post('/orders').send(validBody))
     expect(res.status).toBe(409)
     expect(res.body.error).toMatch(/closed/)
   })
@@ -227,7 +236,7 @@ describe('POST /orders', () => {
     mockedUser.getUser.mockResolvedValueOnce(sampleCustomer)
     mockedRestaurant.getRestaurant.mockResolvedValueOnce(sampleRestaurant)
     mockedRestaurant.getMenuItem.mockResolvedValueOnce({ ...sampleMenuItemA, restaurantId: 999 })
-    const res = await request(app).post('/orders').send(validBody)
+    const res = await authed(request(app).post('/orders').send(validBody))
     expect(res.status).toBe(400)
     expect(res.body.error).toMatch(/does not belong to restaurant/)
   })
@@ -236,7 +245,7 @@ describe('POST /orders', () => {
     mockedUser.getUser.mockResolvedValueOnce(sampleCustomer)
     mockedRestaurant.getRestaurant.mockResolvedValueOnce(sampleRestaurant)
     mockedRestaurant.getMenuItem.mockResolvedValueOnce({ ...sampleMenuItemA, isAvailable: false })
-    const res = await request(app).post('/orders').send(validBody)
+    const res = await authed(request(app).post('/orders').send(validBody))
     expect(res.status).toBe(409)
     expect(res.body.error).toMatch(/not available/)
   })
@@ -245,7 +254,7 @@ describe('POST /orders', () => {
     mockedUser.getUser.mockRejectedValueOnce(
       new UpstreamError('user-service', 'timeout', null, 'user-service timed out after 500ms'),
     )
-    const res = await request(app).post('/orders').send(validBody)
+    const res = await authed(request(app).post('/orders').send(validBody))
     expect(res.status).toBe(503)
     expect(res.body.error).toMatch(/user-service/)
     expect(mocked.order.create).not.toHaveBeenCalled()
@@ -261,9 +270,7 @@ describe('POST /orders', () => {
     // Phase 4 auto-advance: after persist we update PENDING → AWAITING_PAYMENT
     mocked.order.update.mockResolvedValueOnce({ ...sampleOrder, status: 'AWAITING_PAYMENT' })
 
-    await request(app)
-      .post('/orders')
-      .send({ ...validBody, totalCents: 1 })
+    await authed(request(app).post('/orders').send({ ...validBody, totalCents: 1 }))
 
     const passedData = mocked.order.create.mock.calls[0][0].data
     expect(passedData.totalCents).toBe(999 * 2 + 399 * 1)
@@ -280,7 +287,7 @@ describe('POST /orders', () => {
     // Phase 4 auto-advance: after persist we update PENDING → AWAITING_PAYMENT
     mocked.order.update.mockResolvedValueOnce({ ...sampleOrder, status: 'AWAITING_PAYMENT' })
 
-    const res = await request(app).post('/orders').send(validBody)
+    const res = await authed(request(app).post('/orders').send(validBody))
     expect(res.status).toBe(201)
     expect(mockedPublish).toHaveBeenCalledTimes(1)
     expect(mockedPublish).toHaveBeenCalledWith(
@@ -300,7 +307,7 @@ describe('POST /orders', () => {
 
   it('does NOT publish when the order creation fails (validation rejected upstream)', async () => {
     mockedUser.getUser.mockResolvedValueOnce(null) // customer does not exist → BadRequest
-    await request(app).post('/orders').send(validBody)
+    await authed(request(app).post('/orders').send(validBody))
     expect(mocked.order.create).not.toHaveBeenCalled()
     expect(mockedPublish).not.toHaveBeenCalled()
   })
@@ -314,7 +321,7 @@ describe('POST /orders', () => {
     mocked.order.create.mockResolvedValueOnce(sampleOrder)
     mocked.order.update.mockResolvedValueOnce({ ...sampleOrder, status: 'AWAITING_PAYMENT' })
 
-    const res = await request(app).post('/orders').send(validBody)
+    const res = await authed(request(app).post('/orders').send(validBody))
 
     expect(res.status).toBe(201)
     // body reflects the post-update state
@@ -331,9 +338,9 @@ describe('POST /orders', () => {
 })
 
 describe('GET /orders', () => {
-  it('returns list', async () => {
+  it('returns list (admin: no scoping)', async () => {
     mocked.order.findMany.mockResolvedValueOnce([sampleOrder])
-    const res = await request(app).get('/orders')
+    const res = await authed(request(app).get('/orders'), 1, 'ADMIN')
     expect(res.status).toBe(200)
     expect(res.body).toHaveLength(1)
     expect(mocked.order.findMany).toHaveBeenCalledWith({
@@ -343,11 +350,15 @@ describe('GET /orders', () => {
     })
   })
 
-  it('filters by customerId, restaurantId, status', async () => {
+  it('filters by customerId, restaurantId, status (admin)', async () => {
     mocked.order.findMany.mockResolvedValueOnce([sampleOrder])
-    const res = await request(app)
-      .get('/orders')
-      .query({ customerId: '1', restaurantId: '10', status: 'PENDING' })
+    const res = await authed(
+      request(app)
+        .get('/orders')
+        .query({ customerId: '1', restaurantId: '10', status: 'PENDING' }),
+      1,
+      'ADMIN',
+    )
     expect(res.status).toBe(200)
     expect(mocked.order.findMany).toHaveBeenCalledWith({
       where: { customerId: 1, restaurantId: 10, status: 'PENDING' },
@@ -357,22 +368,31 @@ describe('GET /orders', () => {
   })
 
   it('400 on garbage filter value', async () => {
-    const res = await request(app).get('/orders').query({ customerId: 'abc' })
+    const res = await authed(
+      request(app).get('/orders').query({ customerId: 'abc' }),
+      1,
+      'ADMIN',
+    )
     expect(res.status).toBe(400)
     expect(mocked.order.findMany).not.toHaveBeenCalled()
   })
 
   it('400 on unknown status filter', async () => {
-    const res = await request(app).get('/orders').query({ status: 'FROZEN' })
+    const res = await authed(
+      request(app).get('/orders').query({ status: 'FROZEN' }),
+      1,
+      'ADMIN',
+    )
     expect(res.status).toBe(400)
     expect(mocked.order.findMany).not.toHaveBeenCalled()
   })
 })
 
 describe('GET /orders/:id', () => {
-  it('200 when found', async () => {
+  it('200 when found (self read by the order owner)', async () => {
     mocked.order.findUnique.mockResolvedValueOnce(sampleOrder)
-    const res = await request(app).get('/orders/1')
+    // sampleOrder.customerId === 1, so a CUSTOMER caller with id=1 passes the ownership check
+    const res = await authed(request(app).get('/orders/1'))
     expect(res.status).toBe(200)
     expect(res.body.id).toBe(1)
     expect(mocked.order.findUnique).toHaveBeenCalledWith({
@@ -382,7 +402,7 @@ describe('GET /orders/:id', () => {
   })
 
   it('400 on non-numeric id (parseId guard)', async () => {
-    const res = await request(app).get('/orders/abc')
+    const res = await authed(request(app).get('/orders/abc'))
     expect(res.status).toBe(400)
     expect(res.body.error).toBe('id must be a positive integer')
     expect(mocked.order.findUnique).not.toHaveBeenCalled()
@@ -390,17 +410,26 @@ describe('GET /orders/:id', () => {
 
   it('404 when service throws NotFound', async () => {
     mocked.order.findUnique.mockResolvedValueOnce(null)
-    const res = await request(app).get('/orders/9999')
+    // use ADMIN so the ownership branch doesn't get tried before the 404 surfaces
+    const res = await authed(request(app).get('/orders/9999'), 1, 'ADMIN')
     expect(res.status).toBe(404)
     expect(res.body.error).toBe('order not found')
   })
 })
 
 describe('PATCH /orders/:id/status', () => {
-  it('200 on a legal transition (PENDING -> AWAITING_PAYMENT)', async () => {
-    mocked.order.findUnique.mockResolvedValueOnce({ ...sampleOrder, status: 'PENDING' })
+  it('200 on a legal transition (PENDING -> AWAITING_PAYMENT) — admin', async () => {
+    // controller loads order for authz, then service re-loads for the state-machine check
+    mocked.order.findUnique
+      .mockResolvedValueOnce({ ...sampleOrder, status: 'PENDING' })
+      .mockResolvedValueOnce({ ...sampleOrder, status: 'PENDING' })
     mocked.order.update.mockResolvedValueOnce({ ...sampleOrder, status: 'AWAITING_PAYMENT' })
-    const res = await request(app).patch('/orders/1/status').send({ status: 'AWAITING_PAYMENT' })
+    // only admin can drive AWAITING_PAYMENT; customers can only cancel
+    const res = await authed(
+      request(app).patch('/orders/1/status').send({ status: 'AWAITING_PAYMENT' }),
+      1,
+      'ADMIN',
+    )
     expect(res.status).toBe(200)
     expect(res.body.status).toBe('AWAITING_PAYMENT')
     expect(mocked.order.update).toHaveBeenCalledWith({
@@ -410,16 +439,26 @@ describe('PATCH /orders/:id/status', () => {
     })
   })
 
-  it('409 on an illegal transition (PENDING -> DELIVERED)', async () => {
-    mocked.order.findUnique.mockResolvedValueOnce({ ...sampleOrder, status: 'PENDING' })
-    const res = await request(app).patch('/orders/1/status').send({ status: 'DELIVERED' })
+  it('409 on an illegal transition (PENDING -> DELIVERED) — admin bypasses authz, state machine still rejects', async () => {
+    mocked.order.findUnique
+      .mockResolvedValueOnce({ ...sampleOrder, status: 'PENDING' })
+      .mockResolvedValueOnce({ ...sampleOrder, status: 'PENDING' })
+    const res = await authed(
+      request(app).patch('/orders/1/status').send({ status: 'DELIVERED' }),
+      1,
+      'ADMIN',
+    )
     expect(res.status).toBe(409)
     expect(res.body.error).toMatch(/cannot transition/)
     expect(mocked.order.update).not.toHaveBeenCalled()
   })
 
   it('400 on unknown status', async () => {
-    const res = await request(app).patch('/orders/1/status').send({ status: 'NOPE' })
+    const res = await authed(
+      request(app).patch('/orders/1/status').send({ status: 'NOPE' }),
+      1,
+      'ADMIN',
+    )
     expect(res.status).toBe(400)
     expect(res.body.error).toHaveProperty('status')
     expect(mocked.order.findUnique).not.toHaveBeenCalled()
@@ -427,23 +466,39 @@ describe('PATCH /orders/:id/status', () => {
 
   it('404 when the order does not exist', async () => {
     mocked.order.findUnique.mockResolvedValueOnce(null)
-    const res = await request(app).patch('/orders/9999/status').send({ status: 'CANCELLED' })
+    const res = await authed(
+      request(app).patch('/orders/9999/status').send({ status: 'CANCELLED' }),
+      1,
+      'ADMIN',
+    )
     expect(res.status).toBe(404)
   })
 
   it('is idempotent — setting the same status returns 200 without an update', async () => {
-    mocked.order.findUnique.mockResolvedValueOnce({ ...sampleOrder, status: 'PENDING' })
-    // second findUnique call (the no-op return path)
-    mocked.order.findUnique.mockResolvedValueOnce(sampleOrder)
-    const res = await request(app).patch('/orders/1/status').send({ status: 'PENDING' })
+    // 1) controller authz load, 2) service.updateStatus's "current" lookup, 3) the no-op return load
+    mocked.order.findUnique
+      .mockResolvedValueOnce({ ...sampleOrder, status: 'PENDING' })
+      .mockResolvedValueOnce({ ...sampleOrder, status: 'PENDING' })
+      .mockResolvedValueOnce(sampleOrder)
+    const res = await authed(
+      request(app).patch('/orders/1/status').send({ status: 'PENDING' }),
+      1,
+      'ADMIN',
+    )
     expect(res.status).toBe(200)
     expect(mocked.order.update).not.toHaveBeenCalled()
   })
 
   it('404 when prisma raises P2025 mid-update (race with delete)', async () => {
-    mocked.order.findUnique.mockResolvedValueOnce({ ...sampleOrder, status: 'PENDING' })
+    mocked.order.findUnique
+      .mockResolvedValueOnce({ ...sampleOrder, status: 'PENDING' })
+      .mockResolvedValueOnce({ ...sampleOrder, status: 'PENDING' })
     mocked.order.update.mockRejectedValueOnce(prismaError('P2025'))
-    const res = await request(app).patch('/orders/1/status').send({ status: 'CANCELLED' })
+    const res = await authed(
+      request(app).patch('/orders/1/status').send({ status: 'CANCELLED' }),
+      1,
+      'ADMIN',
+    )
     expect(res.status).toBe(404)
   })
 })
@@ -469,14 +524,16 @@ describe('x-request-id (correlation middleware)', () => {
     // Phase 4 auto-advance: after persist we update PENDING → AWAITING_PAYMENT
     mocked.order.update.mockResolvedValueOnce({ ...sampleOrder, status: 'AWAITING_PAYMENT' })
 
-    await request(app)
-      .post('/orders')
-      .set('x-request-id', 'trace-xyz')
-      .send({
-        customerId: 1,
-        restaurantId: 10,
-        items: [{ menuItemId: 100, quantity: 1 }],
-      })
+    await authed(
+      request(app)
+        .post('/orders')
+        .set('x-request-id', 'trace-xyz')
+        .send({
+          customerId: 1,
+          restaurantId: 10,
+          items: [{ menuItemId: 100, quantity: 1 }],
+        }),
+    )
 
     expect(mockedUser.getUser).toHaveBeenCalledWith(1, 'trace-xyz')
     expect(mockedRestaurant.getRestaurant).toHaveBeenCalledWith(10, 'trace-xyz')

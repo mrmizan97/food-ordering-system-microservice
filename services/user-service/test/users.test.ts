@@ -164,6 +164,62 @@ describe('DELETE /users/:id', () => {
   })
 })
 
+// /users/me trusts x-user-id set by the gateway after JWT verification.
+// requests without that header have bypassed the gateway and must be rejected.
+describe('GET /users/me', () => {
+  it('200 and resolves to the user the gateway header points at', async () => {
+    mocked.user.findUnique.mockResolvedValueOnce(sampleUser)
+    const res = await request(app).get('/users/me').set('x-user-id', '1')
+    expect(res.status).toBe(200)
+    expect(res.body).toEqual({ ...sampleUser, createdAt: sampleUser.createdAt.toISOString(), updatedAt: sampleUser.updatedAt.toISOString() })
+    expect(mocked.user.findUnique).toHaveBeenCalledWith({ where: { id: 1 } })
+  })
+
+  it('401 when the gateway header is missing (request bypassed the gateway)', async () => {
+    const res = await request(app).get('/users/me')
+    expect(res.status).toBe(401)
+    expect(res.body).toEqual({ error: 'missing caller identity' })
+    expect(mocked.user.findUnique).not.toHaveBeenCalled()
+  })
+
+  it('401 when the gateway header is garbage', async () => {
+    const res = await request(app).get('/users/me').set('x-user-id', 'not-a-number')
+    expect(res.status).toBe(401)
+    expect(mocked.user.findUnique).not.toHaveBeenCalled()
+  })
+
+  it('404 if the user the header points at no longer exists', async () => {
+    mocked.user.findUnique.mockResolvedValueOnce(null)
+    const res = await request(app).get('/users/me').set('x-user-id', '999')
+    expect(res.status).toBe(404)
+  })
+})
+
+describe('PATCH /users/me', () => {
+  it('200 and updates the user the gateway header points at — never the body id', async () => {
+    mocked.user.update.mockResolvedValueOnce({ ...sampleUser, phone: '01900000000' })
+    const res = await request(app)
+      .patch('/users/me')
+      .set('x-user-id', '1')
+      // a malicious client tries to slip an id; the service must ignore it
+      .send({ phone: '01900000000', id: 999 })
+    expect(res.status).toBe(200)
+    expect(mocked.user.update).toHaveBeenCalledWith({ where: { id: 1 }, data: { phone: '01900000000' } })
+  })
+
+  it('401 when the gateway header is missing', async () => {
+    const res = await request(app).patch('/users/me').send({ phone: '019' })
+    expect(res.status).toBe(401)
+    expect(mocked.user.update).not.toHaveBeenCalled()
+  })
+
+  it('400 on invalid body even with a valid caller', async () => {
+    const res = await request(app).patch('/users/me').set('x-user-id', '1').send({ email: 'not-email' })
+    expect(res.status).toBe(400)
+    expect(mocked.user.update).not.toHaveBeenCalled()
+  })
+})
+
 describe('x-request-id (correlation middleware)', () => {
   it('echoes a caller-supplied id', async () => {
     mocked.$queryRaw.mockResolvedValueOnce([{ '?column?': 1 }])

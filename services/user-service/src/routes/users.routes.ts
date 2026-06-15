@@ -9,6 +9,9 @@ export const usersRouter = Router()
 
 usersRouter.post('/', validateBody(createUserSchema), asyncHandler(usersController.create))
 usersRouter.get('/', asyncHandler(usersController.list))
+// /me must come before /:id so the param matcher doesn't swallow it
+usersRouter.get('/me', asyncHandler(usersController.getMe))
+usersRouter.patch('/me', validateBody(updateUserSchema), asyncHandler(usersController.updateMe))
 usersRouter.get('/:id', asyncHandler(usersController.getById))
 usersRouter.patch('/:id', validateBody(updateUserSchema), asyncHandler(usersController.update))
 usersRouter.delete('/:id', asyncHandler(usersController.remove))

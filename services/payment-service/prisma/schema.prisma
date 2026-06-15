@@ -35,3 +35,28 @@ enum PaymentStatus {
   FAILED
   REFUNDED
 }
+
+// Phase 9 — transactional outbox. Payment publishes payment.succeeded|failed
+// from the same DB tx that flips the Payment row, so a process crash between
+// "row updated" and "broker accepted" no longer drops the event.
+model OutboxEvent {
+  id          Int       @id @default(autoincrement())
+  eventId     String    @unique
+  type        String
+  payload     Json
+  requestId   String?
+  createdAt   DateTime  @default(now())
+  sentAt      DateTime?
+  attempts    Int       @default(0)
+  lastError   String?
+
+  @@index([sentAt, createdAt])
+}
+
+// Phase 9 — idempotent consumer ledger. order.created can redeliver if the
+// broker doesn't see our ack; without this row a duplicate would double-charge.
+model ProcessedEvent {
+  eventId     String   @id
+  type        String
+  processedAt DateTime @default(now())
+}

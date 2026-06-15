@@ -1,31 +1,31 @@
-// Phase 3 — publish a domain event. Same shape as the order-service version.
+// Phase 3 — broker driver. Phase 9 — only the outbox relay calls this.
+//
+// Before Phase 9, handlers.ts called `publish()` directly after the DB write —
+// best-effort and lossy. Now handlers write to the OutboxEvent table in the
+// same DB tx, and relay.ts drains those rows through this driver.
 import { EXCHANGE, type DomainEvent } from './contracts'
-import { getChannel, isConnected } from './connection'
+import { getChannel, isConnected as isChannelOpen } from './connection'
 
-/**
- * Publish one event. Non-throwing: if RabbitMQ is down we log + drop the event.
- * Payment-service uses this to emit payment.succeeded / payment.failed after the
- * Payment row is written.
- *
- * `requestId` (optional) propagates the gateway-stamped correlation id across the
- * async boundary via an AMQP header.
- */
-export function publish(event: DomainEvent, requestId?: string): void {
-  if (!isConnected()) {
-    console.warn(`[events] not connected; dropped ${event.type}`)
-    return
-  }
-  try {
-    const channel = getChannel()
-    const body = Buffer.from(JSON.stringify(event.payload))
-    channel.publish(EXCHANGE, event.type, body, {
-      persistent: true,
-      contentType: 'application/json',
-      timestamp: Date.now(),
-      headers: requestId ? { 'x-request-id': requestId } : undefined,
-    })
-    if (requestId) console.log(`[${requestId}] publish ${event.type}`)
-  } catch (err) {
-    console.warn(`[events] publish failed for ${event.type}:`, (err as Error).message)
-  }
+export function isConnected(): boolean {
+  return isChannelOpen()
+}
+
+export function publishOutboxMessage(
+  event: DomainEvent,
+  eventId: string,
+  requestId?: string,
+): void {
+  const channel = getChannel()
+  const body = Buffer.from(JSON.stringify(event.payload))
+  const headers: Record<string, string> = {}
+  if (requestId) headers['x-request-id'] = requestId
+  const ok = channel.publish(EXCHANGE, event.type, body, {
+    persistent: true,
+    contentType: 'application/json',
+    timestamp: Date.now(),
+    messageId: eventId, // consumer dedup key
+    headers: Object.keys(headers).length > 0 ? headers : undefined,
+  })
+  if (!ok) throw new Error('broker channel backpressure — try again')
+  if (requestId) console.log(`[${requestId}] outbox publish ${event.type} (${eventId})`)
 }

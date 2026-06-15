@@ -5,6 +5,7 @@ import { prisma } from './config/db'
 import { close as closeEvents, connect as connectEvents } from './events/connection'
 import { startConsumer } from './events/consumer'
 import { makeOrderCreatedHandler } from './events/handlers'
+import { startOutboxRelay, stopOutboxRelay } from './events/relay'
 
 const app = createApp()
 const server = app.listen(env.PORT, () => {
@@ -20,8 +21,13 @@ if (env.RABBITMQ_URL) {
       await startConsumer({
         queue: 'payment-service.events',
         routingKeys: ['order.created'],
+        // Phase 9 — handler runs ProcessedEvent insert + Payment write + outbox
+        // enqueue in one Prisma tx, so a redelivery is a unique-key conflict
+        // and a noop rather than a second charge.
         handler: makeOrderCreatedHandler(),
       })
+      // Phase 9 — drain OutboxEvent to RabbitMQ.
+      startOutboxRelay()
     } catch (err) {
       console.warn('[events] giving up on RabbitMQ:', (err as Error).message)
     }
@@ -31,6 +37,7 @@ if (env.RABBITMQ_URL) {
 async function shutdown(signal: string) {
   console.log(`[${signal}] shutting down...`)
   server.close(async () => {
+    await stopOutboxRelay()
     await closeEvents()
     await prisma.$disconnect()
     process.exit(0)

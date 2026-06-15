@@ -157,7 +157,7 @@ All five services follow the **same layered shape** — `config/`, `middlewares/
 | **6** | Dockerfile per service + docker-compose | containerization | ✅ done (out of order) — every service has a `Dockerfile`, all 5 wired in `docker-compose.yml` |
 | **7** | passwords, JWT, gateway-verified identity headers | authn/authz, edge security | ✅ done — user-service grows a nullable `passwordHash` + `POST /auth/register` / `POST /auth/login` issuing an HS256 JWT (`{sub, role, email}`, 1d expiry, shared `JWT_SECRET`) ([auth.service.ts](../services/user-service/src/services/auth.service.ts)); `passwordHash` is stripped from every response ([to-public-user.ts](../services/user-service/src/utils/to-public-user.ts)); the gateway verifies the token **once at the edge** (algorithm pinned to HS256, only register/login allowlisted) and mints `x-user-id` / `x-user-role` for downstream while stripping any client-sent copies ([auth.ts](../gateway/src/middlewares/auth.ts), [proxy.ts](../gateway/src/proxy.ts)); compose stops publishing the five service ports — the gateway is the **only ingress**, which is what makes downstream trust in the identity headers sound |
 
-**Current position:** Phases 0–9 complete; Phase 17 (observability) is the only remaining active skill phase.
+**Current position:** Phases 0–9 + 17a (structured logs) complete; 17b (metrics) and 17c (traces) queued.
 
 All services pass their full test suites (254 tests total, prisma + amqplib mocked — no DB or broker needed):
 
@@ -348,9 +348,9 @@ Cross-service joins are forbidden — services denormalize what they need from e
 
 The earlier the better — retrofitting hurts.
 
-- **Distributed tracing**: OpenTelemetry SDKs in every service exporting to Jaeger/Tempo; spans tied to `x-request-id`.
-- **Centralized logs**: each container emits JSON to stdout, Promtail ships to Loki, Grafana queries.
-- **Metrics**: Prometheus + Grafana; per-service RED metrics (Rate, Errors, Duration) plus business metrics (orders/min, GMV/min, driver utilization).
+- **Distributed tracing**: OpenTelemetry SDKs in every service exporting to Jaeger/Tempo; spans tied to `x-request-id`. *(queued — Phase 17c)*
+- **Centralized logs** ✅: each container emits JSON to stdout via Pino, Promtail ships to Loki, Grafana queries. *(landed as Phase 17a)*
+- **Metrics**: Prometheus + Grafana; per-service RED metrics (Rate, Errors, Duration) plus business metrics (orders/min, GMV/min, driver utilization). *(queued — Phase 17b)*
 - **Feature flags**: small homegrown service or a vendor (LaunchDarkly/Unleash). Critical for staged rollouts and kill switches.
 - **Secrets**: HashiCorp Vault or cloud-native (AWS Secrets Manager / GCP Secret Manager); `JWT_SECRET: dev-secret-change-me` is a placeholder only.
 - **CI/CD**: GitHub Actions / GitLab CI; one pipeline per service; `prisma migrate deploy` in the release step.
@@ -364,7 +364,9 @@ The 13-phase marketplace plan above is the **full** picture. Most of it (Phases 
 |---|---|---|---|
 | **8** | **Authorization** — RBAC + ownership + gateway rate-limit | header-driven authz, per-resource ownership checks, sliding-window rate limiting | ✅ done |
 | **9** | **Outbox + idempotency** — atomic event publish, idempotency keys, idempotent consumers | ✅ done — order-service + payment-service write an `OutboxEvent` row in the **same DB tx** as the business write ([outbox.ts](../services/order-service/src/events/outbox.ts), [orders.service.ts](../services/order-service/src/services/orders.service.ts), [payment-service/handlers.ts](../services/payment-service/src/events/handlers.ts)); a background **relay** drains pending rows to RabbitMQ and stamps `sentAt` ([relay.ts](../services/order-service/src/events/relay.ts)); every event carries a stable `eventId` (UUID, AMQP `messageId`); every consumer (payment, notification, order saga) records the inbound `eventId` in `ProcessedEvent` inside the same tx as its side-effect — a redelivered `order.created` unique-conflicts and skips, a redelivered `payment.succeeded` is a noop ([handlers.ts](../services/order-service/src/events/handlers.ts), [confirmAndAnnounce](../services/order-service/src/services/orders.service.ts)); the saga compensation path uses the same idempotent shape; `POST /orders` accepts an **`Idempotency-Key` header** scoped by `(key, caller, method, path)` — replays cache, cross-caller reuse → 422 ([idempotency.ts](../services/order-service/src/middlewares/idempotency.ts)). |
-| **17** | **Observability** — OpenTelemetry traces (Jaeger), Loki+Promtail logs, Prometheus metrics+RED, Grafana dashboards | the "I can't ship to prod without this" stack |  active |
+| **17a** | **Observability — structured logs (Loki + Promtail + Grafana)** | central log search UI keyed off `service` / `level` / `requestId` labels; no more `docker compose logs \| grep` | ✅ done — every service emits one JSON line per record via Pino ([order-service logger.ts](../services/order-service/src/observability/logger.ts)) and threads `requestId` through both sync and async hops via `AsyncLocalStorage`; correlation-id middleware seeds the store at the request edge ([correlation-id.ts](../services/order-service/src/middlewares/correlation-id.ts)) and the RabbitMQ consumer re-seeds it from the AMQP header so saga logs also carry the id ([consumer.ts](../services/order-service/src/events/consumer.ts)); `docker compose up` starts Loki + Promtail (docker-socket SD, JSON parse, lifts `level`/`requestId` to indexed labels) + Grafana with the Loki datasource pre-provisioned, anonymous admin on `http://localhost:3000` ([infra/](../infra/)). |
+| **17b** | **Observability — metrics (Prometheus + RED dashboards)** | per-service RED (Rate, Errors, Duration), platform health at a glance | queued |
+| **17c** | **Observability — traces (OpenTelemetry + Tempo)** | flame graphs across services, the gold standard for "where did the time go" | queued |
 
 **Queued next** (after 8/9/17 — each is its own focused session, not bundled into the same diff):
 

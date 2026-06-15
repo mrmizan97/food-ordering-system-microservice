@@ -1,0 +1,53 @@
+# Promtail — sidecar that ships container stdout/stderr to Loki.
+#
+# We use Docker service discovery: it watches the docker socket for containers
+# whose name starts with `foodrush-`, attaches `service=<container-name>` as a
+# Loki label, parses each line as JSON to lift `level` and `requestId` out as
+# additional labels, and pushes the result to http://loki:3100.
+#
+# The "attach labels" pattern is what makes Loki queries like
+#   {service="foodrush-order-service", requestId="abc-123"}
+# work end-to-end without grepping the message body.
+server:
+  http_listen_port: 9080
+  grpc_listen_port: 0
+
+positions:
+  filename: /tmp/positions.yaml
+
+clients:
+  - url: http://loki:3100/loki/api/v1/push
+
+scrape_configs:
+  - job_name: docker
+    docker_sd_configs:
+      - host: unix:///var/run/docker.sock
+        refresh_interval: 5s
+        # only scrape containers whose name starts with foodrush-
+        filters:
+          - name: name
+            values: ["foodrush-"]
+
+    relabel_configs:
+      # surface the container name as `service` (Loki indexed label)
+      - source_labels: ['__meta_docker_container_name']
+        regex: '/(foodrush-.+)'
+        target_label: 'service'
+
+      # docker auto-generates a log path; promtail reads from there
+      - source_labels: ['__meta_docker_container_log_stream']
+        target_label: 'stream'
+
+    pipeline_stages:
+      # try to parse the line as JSON (our Pino output); on failure fall through
+      - json:
+          expressions:
+            level: level
+            requestId: requestId
+            traceId: traceId
+            msg: msg
+      # lift `level` and `requestId` to indexed labels for fast filtering
+      - labels:
+          level:
+          requestId:
+          traceId:

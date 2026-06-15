@@ -179,6 +179,235 @@ The eight-phase roadmap is complete. Natural follow-ups, in rough order of value
 
 ---
 
+## 9b. Target architecture — "Foodpanda-like" four-actor marketplace
+
+This is a **plan, not a promise**. It describes what the system needs to look like to behave like a real food-delivery marketplace serving four actor surfaces: **Customer**, **Delivery Agent**, **Restaurant Owner**, and **Admin**. The current 5-service stack covers the spine; this section spells out what changes when you actually intend to serve those four user types.
+
+> Treat this as the design doc you'd hand to a small team on day one. It is intentionally opinionated — every decision has a justification next to it so disagreements are easy to spot and overturn.
+
+### 9b.1. Actors and what each one *does* (the source of truth)
+
+Architecture should flow from the **screens each actor uses**, not from the database. Below are the minimum surfaces:
+
+#### Customer (web + mobile)
+- Sign up / log in / forgot password
+- Browse restaurants near me (geo + filters: cuisine, rating, price, dietary, open-now)
+- View a restaurant page (menu, hours, delivery fee, ETA, ratings)
+- Build a cart across multiple visits, apply coupon, pick address, pick payment method
+- Place order → see live status (PENDING → AWAITING_PAYMENT → CONFIRMED → PREPARING → OUT_FOR_DELIVERY → DELIVERED) with driver location on a map
+- See order history, re-order, request a refund / open a dispute
+- Edit profile, manage saved addresses, manage saved payment methods
+- Receive push / email / SMS for state changes
+
+#### Delivery Agent (mobile-first)
+- Sign up + KYC upload (NID, driving licence, vehicle photo, bank account)
+- Go online / offline (publishes location every N seconds)
+- Receive a delivery offer, accept or decline within T seconds
+- Navigate to restaurant → mark "arrived at restaurant" → mark "picked up"
+- Navigate to customer → mark "arrived at customer" → mark "delivered" (with photo/OTP proof)
+- See today's earnings, weekly summary, request payout
+- Rate the customer; receive rating from customer
+
+#### Restaurant Owner (tablet "kitchen display" + web admin)
+- Onboarding flow: create restaurant, upload documents (trade licence, food safety cert), bank account, manual approval gate
+- Edit restaurant profile, hours, delivery zones, prep-time
+- Manage menu: categories, items, modifiers (size, addons), images, availability, daily specials
+- "Kitchen display" view: incoming orders → ACK → PREPARING → READY for pickup
+- Mark items 86'd (sold out) for the day
+- See sales reports, payouts, ratings, refund history, dispute history
+- Promote items / run coupons / boost in search (paid feature)
+- Multi-staff support: owner can invite managers/staff with scoped permissions
+
+#### Admin (web, internal)
+- Operations console: live orders map, stuck orders, on-call alerts
+- Restaurant onboarding queue (approve/reject KYC + documents)
+- Delivery-agent onboarding queue (approve/reject KYC)
+- User support: search any order/customer/restaurant, open tickets, issue refunds, ban users
+- Financial: reconcile daily settlements to restaurants and drivers
+- Catalog moderation: flag inappropriate menu items, photos, restaurant names
+- Promotions: platform-wide coupons (welcome bonus, "free delivery weekend"), referral programs
+- Analytics: GMV, take rate, cohort retention, churn, NPS
+
+### 9b.2. Service decomposition
+
+Today's 5 services cover the *order-flow spine*. A Foodpanda-like system needs ~15 services. Below is the proposed map — additions in **bold**.
+
+| Service | Owns | Why it's its own service |
+|---|---|---|
+| user-service | identity, auth, profile, addresses, payment methods (tokens only) | already exists |
+| restaurant-service | restaurants, menus, items, modifiers, hours, zones | already exists |
+| order-service | orders, items, state machine, cart | already exists (cart is the addition) |
+| payment-service | charges, refunds, payout records, provider webhooks | already exists (skeleton); needs real Stripe/SSLCommerz |
+| notification-service | email, SMS, push delivery + templates + preferences | already exists (skeleton); needs real providers |
+| api-gateway | edge auth, route table, rate limiting, request-id | already exists |
+| **delivery-service** | delivery agents, assignment, location pings, proof-of-delivery, earnings | the assignment algorithm + geo data is large enough to deserve its own service and DB |
+| **search-service** | restaurant + item search and discovery; geo-aware; Elasticsearch/Meilisearch | search needs a different storage engine than the write side (CQRS) |
+| **promo-service** | coupons, promotions, loyalty, referral tracking, discount calculation | promo logic is invasive and changes often — isolate it |
+| **review-service** | ratings + reviews for restaurants, items, drivers, customers | independent write/read pattern, separate moderation flow |
+| **catalog-media-service** | menu/restaurant image upload, optimization, CDN URLs | object-store-shaped, not relational — different concerns |
+| **settlement-service** | nightly batch: aggregate orders → compute restaurant payouts and driver earnings → produce a payout file | batch-shaped, runs on a schedule, doesn't belong inside payment-service's request-response code |
+| **audit-service** | append-only audit log for every money-touching or auth-touching event | regulatory; consume events; never delete |
+| **admin-bff** | back-end-for-frontend for the admin dashboard; aggregates across services | optional; or admin talks to services directly with `ADMIN` role |
+| **support-service** *(optional)* | tickets, dispute workflow, customer-support inbox | likely v2 |
+
+The "BFF" pattern (one back-end per client surface) becomes worth it once the four actor apps diverge enough that one gateway route table starts feeling like five different APIs glued together. A reasonable starting point: keep one gateway, add `customer-bff` / `owner-bff` / `driver-bff` / `admin-bff` only when the duplication hurts.
+
+### 9b.3. Event catalog (target)
+
+Today: 4 events (`order.created`, `payment.succeeded`, `payment.failed`, `order.confirmed`). Target catalog at marketplace scale — same RabbitMQ topic exchange, more topics:
+
+| Domain | Events |
+|---|---|
+| order | `order.created`, `order.confirmed`, `order.preparing`, `order.ready_for_pickup`, `order.picked_up`, `order.delivered`, `order.cancelled`, `order.refunded` |
+| payment | `payment.attempted`, `payment.succeeded`, `payment.failed`, `payment.refunded`, `payment.chargeback_received` |
+| delivery | `delivery.offered`, `delivery.accepted`, `delivery.declined`, `delivery.agent_assigned`, `delivery.agent_arrived_restaurant`, `delivery.agent_picked_up`, `delivery.agent_arrived_customer`, `delivery.completed`, `delivery.failed` |
+| restaurant | `restaurant.created`, `restaurant.approved`, `restaurant.suspended`, `menu.item.changed`, `menu.item.sold_out` |
+| user | `user.registered`, `user.kyc_submitted`, `user.kyc_approved`, `user.suspended` |
+| promo | `promo.applied`, `promo.expired` |
+| review | `review.posted`, `review.flagged` |
+| settlement | `settlement.run.started`, `settlement.run.completed`, `payout.queued`, `payout.completed` |
+
+Every event must carry `eventId`, `occurredAt`, `correlationId` (= the original request id), and a versioned payload (`v: 1`).
+
+### 9b.4. State machines (the real expansion)
+
+Today's order has 7 states. The marketplace introduces several state machines that interact via events.
+
+**Order** (extended)
+```
+DRAFT → PLACED → AWAITING_PAYMENT → CONFIRMED → PREPARING → READY_FOR_PICKUP
+       → OUT_FOR_DELIVERY → DELIVERED
+also: CANCELLED (from PLACED/AWAITING_PAYMENT/CONFIRMED), REFUNDED (from DELIVERED)
+```
+
+**Delivery assignment** (new)
+```
+OFFERED → ACCEPTED → EN_ROUTE_TO_RESTAURANT → AT_RESTAURANT → PICKED_UP
+        → EN_ROUTE_TO_CUSTOMER → AT_CUSTOMER → COMPLETED
+also: DECLINED, EXPIRED (offer timed out), CANCELLED, FAILED
+```
+
+**Restaurant onboarding** (new)
+```
+DRAFT → SUBMITTED → UNDER_REVIEW → APPROVED → ACTIVE
+                              → REJECTED (with reason)
+also from ACTIVE: SUSPENDED, OFFBOARDED
+```
+
+**Delivery-agent onboarding** (new)
+```
+REGISTERED → KYC_PENDING → KYC_UNDER_REVIEW → APPROVED → ACTIVE
+                                       → REJECTED
+also: SUSPENDED, OFFBOARDED
+```
+
+**Payout** (new)
+```
+PENDING → QUEUED → IN_FLIGHT → SETTLED   (also: FAILED → REQUEUED / WRITTEN_OFF)
+```
+
+Each machine lives in **one** service and that service is the *only* writer; everyone else reacts via events. Same pattern as `order-status.ts` today.
+
+### 9b.5. Data ownership (database-per-service stays)
+
+The "one DB per service" rule survives marketplace scale; the count grows:
+
+```
+foodrush_users         user-service
+foodrush_restaurants   restaurant-service (+ menus, items, modifiers, zones, hours)
+foodrush_orders        order-service (+ cart, items, status history)
+foodrush_payments      payment-service (+ refunds, provider webhooks log)
+foodrush_notifications notification-service (+ templates, delivery receipts)
+foodrush_delivery      delivery-service (+ agents, assignments, location_pings, earnings)
+foodrush_search        search-service (read-store, denormalized — Elasticsearch/Meilisearch)
+foodrush_promo         promo-service (+ coupons, campaigns, usages)
+foodrush_reviews       review-service
+foodrush_media         catalog-media-service (metadata; objects in S3/MinIO)
+foodrush_settlement    settlement-service (+ payout batches)
+foodrush_audit         audit-service (append-only)
+```
+
+Cross-service joins are forbidden — services denormalize what they need from events (e.g. search-service stores its own copy of restaurant name + cuisine, updated when `menu.item.changed` fires).
+
+### 9b.6. New patterns the marketplace forces
+
+| Pattern | Where it shows up | Why it's required |
+|---|---|---|
+| **Outbox + relay** | every service that publishes events touching money or order state | atomic "commit DB + publish event"; today's `publish()` is best-effort |
+| **Idempotent consumers** | every event handler | message redelivery is normal; charging twice is unacceptable |
+| **Idempotency keys on writes** | `POST /orders`, `POST /payments`, `POST /deliveries/:id/accept` | double-tap on mobile is constant |
+| **Saga timeouts** | a CONFIRMED order with no driver assignment in 5 min must trigger compensation | today the saga is purely event-reactive |
+| **Read models / CQRS** | search-service, "my orders" listing, owner kitchen display | the write store is wrong-shaped for these queries |
+| **Geo indexing** | delivery-service (agent positions), restaurant-service (delivery zones), search-service (restaurants near me) | a normal SQL query can't do "agents within 3 km of this restaurant who are ONLINE and not currently on a job" cheaply |
+| **WebSockets / Server-Sent Events** | live order tracking, kitchen display, driver location streaming | polling is bad UX and load |
+| **Rate limiting + bot protection** | gateway + auth endpoints | brute-force login, scraping, abuse |
+| **Multi-tenant authorization** | every service that touches restaurant or owner data | "owner can only see their own restaurant's orders" — non-trivial to enforce uniformly |
+| **Outbound webhook delivery** | notification-service → email/SMS providers, payment-service → bank webhook callers | retry + DLQ for outbound, not just inbound |
+
+### 9b.7. Cross-cutting concerns to add up-front
+
+The earlier the better — retrofitting hurts.
+
+- **Distributed tracing**: OpenTelemetry SDKs in every service exporting to Jaeger/Tempo; spans tied to `x-request-id`.
+- **Centralized logs**: each container emits JSON to stdout, Promtail ships to Loki, Grafana queries.
+- **Metrics**: Prometheus + Grafana; per-service RED metrics (Rate, Errors, Duration) plus business metrics (orders/min, GMV/min, driver utilization).
+- **Feature flags**: small homegrown service or a vendor (LaunchDarkly/Unleash). Critical for staged rollouts and kill switches.
+- **Secrets**: HashiCorp Vault or cloud-native (AWS Secrets Manager / GCP Secret Manager); `JWT_SECRET: dev-secret-change-me` is a placeholder only.
+- **CI/CD**: GitHub Actions / GitLab CI; one pipeline per service; `prisma migrate deploy` in the release step.
+- **Container orchestration**: docker-compose for dev; Kubernetes (or ECS) for prod with HPA on each service.
+
+### 9b.8. From here → there: a realistic phasing plan
+
+You have ~10–15% of the marketplace today (the order-flow spine). To get to a v1 marketplace, here's the order I'd actually do the work — each phase delivers a usable increment.
+
+| Phase | Theme | Concrete deliverables | Effort (solo) |
+|---|---|---|---|
+| **8** | **Authorization** | per-route RBAC + ownership checks across all services; `ADMIN` role bypass; rate limiting at gateway | 1–2 weeks |
+| **9** | **Real money + real messages** | Stripe/SSLCommerz integration with webhooks; real email (Resend/SES) + SMS (Twilio/local) in notification-service; idempotency keys; outbox pattern | 3–4 weeks |
+| **10** | **Customer order history + receipts** | `GET /orders/me`, payment + notification summaries; cart endpoints; reorder | 1–2 weeks |
+| **11** | **Restaurant onboarding + owner dashboard surface** | `RESTAURANT_OWNER` enforcement, draft/submitted/approved state machine, document upload via catalog-media-service, admin approval queue | 2–3 weeks |
+| **12** | **delivery-service** | agents, KYC, online/offline, naive nearest-driver assignment, location pings, status updates | 3–4 weeks |
+| **13** | **Search + browse** | search-service with Meilisearch; restaurant + item indexing on events; geo filter ("near me") | 2 weeks |
+| **14** | **Reviews + ratings** | review-service; aggregate stars on restaurant; surface on search | 1–2 weeks |
+| **15** | **Promotions** | promo-service: coupons, % vs flat, min order, expiry; discount calc step in order-service | 2 weeks |
+| **16** | **Settlement + payouts** | settlement-service nightly batch; payout records; manual bank file export at v1 | 2–3 weeks |
+| **17** | **Observability + ops** | OpenTelemetry traces, Loki/Grafana logs, Prometheus metrics, on-call alert rules | 2 weeks |
+| **18** | **Admin dashboard** | admin-bff (or direct), operations + financial + moderation + onboarding queues | 3–4 weeks |
+| **19** | **Live tracking** | WebSocket/SSE for order status + driver location; map on customer + admin | 2 weeks |
+| **20** | **Compliance hardening** | audit-service, GDPR-style data export/delete, PCI scope review, backups + DR runbook | 3–4 weeks |
+
+Total realistic effort to a thin but functional v1 marketplace: **~9–12 months solo, or ~3–5 months with a team of 3–4.** Frontend (4 actor apps) is on top of this — typically the larger time sink.
+
+### 9b.9. What this **doesn't** address (be honest)
+
+Topics deliberately left for "v2 / when we hit them":
+- **Dynamic pricing / surge** for delivery during high demand
+- **Recommendation engine** (ML-driven home feed)
+- **Multi-region / multi-city** ops (one DB and one gateway won't last beyond a few hundred thousand orders/month)
+- **Live chat** between customer ↔ driver ↔ support
+- **Driver fraud detection** (fake deliveries, GPS spoofing)
+- **Restaurant ghost-kitchen / multi-brand** support
+- **B2B / corporate accounts**, group ordering, scheduled orders, subscriptions
+
+These are real businesses-within-the-business at marketplace scale; mention them so nobody pretends they're "just a feature."
+
+### 9b.10. Architectural rules that survive scale
+
+A few non-negotiables to lock in *now*, while the system is small enough to change cheaply:
+
+1. **DB-per-service stays.** Cross-service queries are denormalizations driven by events.
+2. **The gateway is the only ingress.** No service ever publishes a host port. Internal calls use the compose/k8s network.
+3. **Edge auth, downstream trust.** Gateway verifies JWTs; services trust `x-user-id` / `x-user-role`. Spoofed identity headers are always stripped.
+4. **Every write that publishes an event must use the outbox.** No silent event loss.
+5. **Every consumer must be idempotent.** Replay is normal.
+6. **Money is integer cents (or paisa). No floats. Ever.** Already true today; keep it true.
+7. **`correlationId` flows through every hop, sync and async.** Already true; keep it true.
+8. **State machines live in exactly one service.** Other services react via events, never write directly.
+9. **No service deletes audit-relevant data.** Soft-delete or event-sourced where compliance demands it.
+10. **The route table in `gateway/services.json` is the public API contract.** Internal endpoints must not appear there.
+
+---
+
 ## 10. Open decisions
 
 - ~~**Auth:** start with `role` only (no passwords/JWT) to keep Phase 0 simple, add real auth later?~~ → **decided:** promoted to its own slot — Phase 7 in §9. Today's services rely on a `role` field but are otherwise unauthenticated; real passwords + JWT + gateway-verified identity headers land after the api-gateway exists.

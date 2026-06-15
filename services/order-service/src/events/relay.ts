@@ -18,6 +18,7 @@
 import { prisma } from '../config/db'
 import type { DomainEvent } from './contracts'
 import { isConnected, publishOutboxMessage } from './publisher'
+import { log } from '../observability/logger'
 
 interface RelayOptions {
   intervalMs?: number
@@ -64,7 +65,7 @@ export function startOutboxRelay(opts: RelayOptions = {}): void {
         }
       }
     } catch (err) {
-      console.warn('[outbox-relay] tick failed:', (err as Error).message)
+      log().warn({ component: 'outbox-relay', err: (err as Error).message }, 'tick failed')
     } finally {
       running = false
     }
@@ -73,7 +74,7 @@ export function startOutboxRelay(opts: RelayOptions = {}): void {
   // run once immediately, then on interval
   void tick()
   timer = setInterval(() => void tick(), intervalMs)
-  console.log(`[outbox-relay] started (interval=${intervalMs}ms, batch=${batchSize})`)
+  log().info({ component: 'outbox-relay', intervalMs, batchSize }, 'started')
 }
 
 export async function stopOutboxRelay(): Promise<void> {

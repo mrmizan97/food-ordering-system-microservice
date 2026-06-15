@@ -21,6 +21,7 @@ import { HttpError } from '../utils/http-error'
 import { ordersService } from '../services/orders.service'
 import type { DomainEvent } from './contracts'
 import type { ConsumeContext } from './consumer'
+import { log } from '../observability/logger'
 
 export async function handlePaymentEvent(
   event: DomainEvent,
@@ -54,7 +55,7 @@ export async function handlePaymentEvent(
 function swallowBusinessOrRethrow(err: unknown, type: string): void {
   if (err instanceof HttpError) {
     // 404 (order vanished) or 409 (illegal transition / already terminal) — log + move on
-    console.warn(`[saga] ${type}: ${err.message} (status=${err.status}) — acking anyway`)
+    log().warn({ component: 'saga', event: type, status: err.status, err: err.message }, 'acking after business error')
     return
   }
   throw err

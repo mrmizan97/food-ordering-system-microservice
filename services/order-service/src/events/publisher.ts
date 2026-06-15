@@ -10,6 +10,7 @@
 // across redeliveries.
 import { EXCHANGE, type DomainEvent } from './contracts'
 import { getChannel, isConnected as isChannelOpen } from './connection'
+import { log } from '../observability/logger'
 
 export function isConnected(): boolean {
   return isChannelOpen()
@@ -39,5 +40,5 @@ export function publishOutboxMessage(
     headers: Object.keys(headers).length > 0 ? headers : undefined,
   })
   if (!ok) throw new Error('broker channel backpressure — try again')
-  if (requestId) console.log(`[${requestId}] outbox publish ${event.type} (${eventId})`)
+  log().debug({ event: event.type, eventId }, 'outbox publish')
 }

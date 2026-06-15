@@ -22,6 +22,7 @@
 import type { Request, Response, NextFunction } from 'express'
 import { prisma } from '../config/db'
 import { caller } from '../utils/caller'
+import { log } from '../observability/logger'
 
 const KEY_PATTERN = /^[A-Za-z0-9_\-]{8,128}$/
 
@@ -90,7 +91,7 @@ export async function idempotency(req: Request, res: Response, next: NextFunctio
         .catch((err) => {
           // unique-violation here means a concurrent retry already stored it —
           // harmless. Anything else: log but don't fail the response we just sent.
-          console.warn(`[idempotency] cache write failed: ${(err as Error).message}`)
+          log().warn({ component: 'idempotency', err: (err as Error).message }, 'cache write failed')
         })
     }
     return originalJson(body)

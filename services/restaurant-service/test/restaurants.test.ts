@@ -3,7 +3,15 @@
 // so every controller → service → prisma call is inspectable and controllable.
 
 import request from 'supertest'
+import type { Test as SupertestTest } from 'supertest'
 import { Prisma } from '@prisma/client'
+
+// helper for tests that need the gateway's identity headers — controllers enforce authz
+// off x-user-id/x-user-role, so a vanilla request would 401. Defaults to ADMIN so existing
+// pre-authz tests keep working; authz-specific tests override the role.
+type Role = 'CUSTOMER' | 'RESTAURANT_OWNER' | 'DELIVERY_AGENT' | 'ADMIN'
+const authed = (req: SupertestTest, id = 1, role: Role = 'ADMIN') =>
+  req.set('x-user-id', String(id)).set('x-user-role', role)
 
 jest.mock('../src/config/db', () => ({
   prisma: {
@@ -93,9 +101,12 @@ describe('GET /health', () => {
 describe('POST /restaurants', () => {
   it('201 on valid payload', async () => {
     mocked.restaurant.create.mockResolvedValueOnce(sampleRestaurant)
-    const res = await request(app)
-      .post('/restaurants')
-      .send({ ownerId: 42, name: 'Pizza Place', address: '1 Main St' })
+    // admin role keeps the body-supplied ownerId; an owner caller would have it forced to their id
+    const res = await authed(
+      request(app)
+        .post('/restaurants')
+        .send({ ownerId: 42, name: 'Pizza Place', address: '1 Main St' }),
+    )
     expect(res.status).toBe(201)
     expect(res.body.id).toBe(1)
     expect(mocked.restaurant.create).toHaveBeenCalledWith({
@@ -104,9 +115,9 @@ describe('POST /restaurants', () => {
   })
 
   it('400 on invalid payload (Zod validator runs before prisma)', async () => {
-    const res = await request(app)
-      .post('/restaurants')
-      .send({ ownerId: -1, name: '', address: '' })
+    const res = await authed(
+      request(app).post('/restaurants').send({ ownerId: -1, name: '', address: '' }),
+    )
     expect(res.status).toBe(400)
     expect(res.body.error).toHaveProperty('ownerId')
     expect(res.body.error).toHaveProperty('name')
@@ -151,8 +162,10 @@ describe('GET /restaurants/:id', () => {
 
 describe('PATCH /restaurants/:id', () => {
   it('200 on success', async () => {
+    // controller looks up the owner first (findOwnerId), then updates
+    mocked.restaurant.findUnique.mockResolvedValueOnce({ ownerId: 42 })
     mocked.restaurant.update.mockResolvedValueOnce({ ...sampleRestaurant, isOpen: false })
-    const res = await request(app).patch('/restaurants/1').send({ isOpen: false })
+    const res = await authed(request(app).patch('/restaurants/1').send({ isOpen: false }))
     expect(res.status).toBe(200)
     expect(res.body.isOpen).toBe(false)
     expect(mocked.restaurant.update).toHaveBeenCalledWith({
@@ -161,36 +174,42 @@ describe('PATCH /restaurants/:id', () => {
     })
   })
 
-  it('404 when prisma raises P2025 (record not found)', async () => {
-    mocked.restaurant.update.mockRejectedValueOnce(prismaError('P2025'))
-    const res = await request(app).patch('/restaurants/9999').send({ name: 'X' })
+  it('404 when restaurant does not exist (ownership lookup misses)', async () => {
+    mocked.restaurant.findUnique.mockResolvedValueOnce(null)
+    const res = await authed(request(app).patch('/restaurants/9999').send({ name: 'X' }))
     expect(res.status).toBe(404)
+    expect(mocked.restaurant.update).not.toHaveBeenCalled()
   })
 })
 
 describe('DELETE /restaurants/:id', () => {
   it('204 on success', async () => {
+    mocked.restaurant.findUnique.mockResolvedValueOnce({ ownerId: 42 })
     mocked.restaurant.delete.mockResolvedValueOnce(sampleRestaurant)
-    const res = await request(app).delete('/restaurants/1')
+    const res = await authed(request(app).delete('/restaurants/1'))
     expect(res.status).toBe(204)
     expect(res.body).toEqual({})
     expect(mocked.restaurant.delete).toHaveBeenCalledWith({ where: { id: 1 } })
   })
 
-  it('404 when prisma raises P2025', async () => {
-    mocked.restaurant.delete.mockRejectedValueOnce(prismaError('P2025'))
-    const res = await request(app).delete('/restaurants/9999')
+  it('404 when restaurant does not exist (ownership lookup misses)', async () => {
+    mocked.restaurant.findUnique.mockResolvedValueOnce(null)
+    const res = await authed(request(app).delete('/restaurants/9999'))
     expect(res.status).toBe(404)
+    expect(mocked.restaurant.delete).not.toHaveBeenCalled()
   })
 })
 
 describe('POST /restaurants/:id/menu-items', () => {
   it('201 on valid payload, parent exists', async () => {
-    mocked.restaurant.findUnique.mockResolvedValueOnce(sampleRestaurant)
+    // first call: controller's ownership lookup; second call: service's parent-exists check
+    mocked.restaurant.findUnique
+      .mockResolvedValueOnce({ ownerId: 42 })
+      .mockResolvedValueOnce(sampleRestaurant)
     mocked.menuItem.create.mockResolvedValueOnce(sampleMenuItem)
-    const res = await request(app)
-      .post('/restaurants/1/menu-items')
-      .send({ name: 'Margherita', priceCents: 1299 })
+    const res = await authed(
+      request(app).post('/restaurants/1/menu-items').send({ name: 'Margherita', priceCents: 1299 }),
+    )
     expect(res.status).toBe(201)
     expect(res.body.id).toBe(10)
     expect(mocked.menuItem.create).toHaveBeenCalledWith({
@@ -199,19 +218,20 @@ describe('POST /restaurants/:id/menu-items', () => {
   })
 
   it('404 when parent restaurant does not exist', async () => {
+    // controller's ownership lookup misses → 404 before service even runs
     mocked.restaurant.findUnique.mockResolvedValueOnce(null)
-    const res = await request(app)
-      .post('/restaurants/9999/menu-items')
-      .send({ name: 'X', priceCents: 100 })
+    const res = await authed(
+      request(app).post('/restaurants/9999/menu-items').send({ name: 'X', priceCents: 100 }),
+    )
     expect(res.status).toBe(404)
     expect(res.body.error).toBe('restaurant not found')
     expect(mocked.menuItem.create).not.toHaveBeenCalled()
   })
 
   it('400 on invalid payload (negative price)', async () => {
-    const res = await request(app)
-      .post('/restaurants/1/menu-items')
-      .send({ name: 'X', priceCents: -1 })
+    const res = await authed(
+      request(app).post('/restaurants/1/menu-items').send({ name: 'X', priceCents: -1 }),
+    )
     expect(res.status).toBe(400)
     expect(res.body.error).toHaveProperty('priceCents')
     expect(mocked.restaurant.findUnique).not.toHaveBeenCalled()
@@ -258,8 +278,10 @@ describe('GET /menu-items/:id', () => {
 
 describe('PATCH /menu-items/:id', () => {
   it('200 on success', async () => {
+    // controller resolves owner via menu item → restaurant → ownerId before updating
+    mocked.menuItem.findUnique.mockResolvedValueOnce({ restaurant: { ownerId: 42 } })
     mocked.menuItem.update.mockResolvedValueOnce({ ...sampleMenuItem, priceCents: 1499 })
-    const res = await request(app).patch('/menu-items/10').send({ priceCents: 1499 })
+    const res = await authed(request(app).patch('/menu-items/10').send({ priceCents: 1499 }))
     expect(res.status).toBe(200)
     expect(res.body.priceCents).toBe(1499)
     expect(mocked.menuItem.update).toHaveBeenCalledWith({
@@ -268,26 +290,29 @@ describe('PATCH /menu-items/:id', () => {
     })
   })
 
-  it('404 when prisma raises P2025', async () => {
-    mocked.menuItem.update.mockRejectedValueOnce(prismaError('P2025'))
-    const res = await request(app).patch('/menu-items/9999').send({ priceCents: 500 })
+  it('404 when menu item does not exist (ownership lookup misses)', async () => {
+    mocked.menuItem.findUnique.mockResolvedValueOnce(null)
+    const res = await authed(request(app).patch('/menu-items/9999').send({ priceCents: 500 }))
     expect(res.status).toBe(404)
+    expect(mocked.menuItem.update).not.toHaveBeenCalled()
   })
 })
 
 describe('DELETE /menu-items/:id', () => {
   it('204 on success', async () => {
+    mocked.menuItem.findUnique.mockResolvedValueOnce({ restaurant: { ownerId: 42 } })
     mocked.menuItem.delete.mockResolvedValueOnce(sampleMenuItem)
-    const res = await request(app).delete('/menu-items/10')
+    const res = await authed(request(app).delete('/menu-items/10'))
     expect(res.status).toBe(204)
     expect(res.body).toEqual({})
     expect(mocked.menuItem.delete).toHaveBeenCalledWith({ where: { id: 10 } })
   })
 
-  it('404 when prisma raises P2025', async () => {
-    mocked.menuItem.delete.mockRejectedValueOnce(prismaError('P2025'))
-    const res = await request(app).delete('/menu-items/9999')
+  it('404 when menu item does not exist (ownership lookup misses)', async () => {
+    mocked.menuItem.findUnique.mockResolvedValueOnce(null)
+    const res = await authed(request(app).delete('/menu-items/9999'))
     expect(res.status).toBe(404)
+    expect(mocked.menuItem.delete).not.toHaveBeenCalled()
   })
 })
 

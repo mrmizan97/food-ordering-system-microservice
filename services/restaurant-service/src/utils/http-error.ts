@@ -8,3 +8,4 @@ export class HttpError extends Error {
 export const NotFound = (msg = 'not found') => new HttpError(404, msg)
 export const Conflict = (msg = 'conflict') => new HttpError(409, msg)
 export const BadRequest = (msg = 'bad request') => new HttpError(400, msg)
+export const Forbidden = (msg = 'forbidden') => new HttpError(403, msg)

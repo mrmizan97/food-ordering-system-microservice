@@ -26,6 +26,15 @@ export const menuItemsService = {
     return item
   },
 
+  // controllers use this for ownership: a menu item's owner is its restaurant's owner
+  async findOwnerOf(id: number): Promise<number | null> {
+    const item = await prisma.menuItem.findUnique({
+      where: { id },
+      select: { restaurant: { select: { ownerId: true } } },
+    })
+    return item?.restaurant.ownerId ?? null
+  },
+
   update(id: number, data: UpdateMenuItemInput) {
     return prisma.menuItem.update({ where: { id }, data })
   },

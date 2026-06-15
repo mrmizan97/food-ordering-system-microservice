@@ -18,6 +18,12 @@ export const restaurantsService = {
     return restaurant
   },
 
+  // controllers use this for ownership checks before update/delete; returns null on miss
+  async findOwnerId(id: number): Promise<number | null> {
+    const r = await prisma.restaurant.findUnique({ where: { id }, select: { ownerId: true } })
+    return r?.ownerId ?? null
+  },
+
   update(id: number, data: UpdateRestaurantInput) {
     return prisma.restaurant.update({ where: { id }, data })
   },

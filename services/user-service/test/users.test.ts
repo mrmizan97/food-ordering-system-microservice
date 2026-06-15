@@ -3,7 +3,16 @@
 // so every controller → service → prisma call is inspectable and controllable.
 
 import request from 'supertest'
+import type { Test as SupertestTest } from 'supertest'
 import { Prisma } from '@prisma/client'
+
+// helper for tests that need the gateway's identity headers — the controllers now
+// enforce authz reading x-user-id/x-user-role, so a vanilla request would 401.
+// defaults to ADMIN id=1 so existing pre-authz tests keep exercising the happy path;
+// authz-specific tests override with a real role.
+type Role = 'CUSTOMER' | 'RESTAURANT_OWNER' | 'DELIVERY_AGENT' | 'ADMIN'
+const authed = (req: SupertestTest, id = 1, role: Role = 'ADMIN') =>
+  req.set('x-user-id', String(id)).set('x-user-role', role)
 
 jest.mock('../src/config/db', () => ({
   prisma: {
@@ -68,9 +77,9 @@ describe('GET /health', () => {
 describe('POST /users', () => {
   it('201 on valid payload', async () => {
     mocked.user.create.mockResolvedValueOnce(sampleUser)
-    const res = await request(app)
-      .post('/users')
-      .send({ name: 'Mizan', email: 'mizan@test.com' })
+    const res = await authed(
+      request(app).post('/users').send({ name: 'Mizan', email: 'mizan@test.com' }),
+    )
     expect(res.status).toBe(201)
     expect(res.body.id).toBe(1)
     expect(mocked.user.create).toHaveBeenCalledWith({
@@ -79,9 +88,7 @@ describe('POST /users', () => {
   })
 
   it('400 on invalid payload (Zod validator runs before prisma)', async () => {
-    const res = await request(app)
-      .post('/users')
-      .send({ name: '', email: 'bad' })
+    const res = await authed(request(app).post('/users').send({ name: '', email: 'bad' }))
     expect(res.status).toBe(400)
     expect(res.body.error).toHaveProperty('name')
     expect(res.body.error).toHaveProperty('email')
@@ -90,9 +97,9 @@ describe('POST /users', () => {
 
   it('409 when prisma raises P2002 (duplicate email)', async () => {
     mocked.user.create.mockRejectedValueOnce(prismaError('P2002'))
-    const res = await request(app)
-      .post('/users')
-      .send({ name: 'A', email: 'dup@test.com' })
+    const res = await authed(
+      request(app).post('/users').send({ name: 'A', email: 'dup@test.com' }),
+    )
     expect(res.status).toBe(409)
     expect(res.body.error).toBe('unique constraint violation')
   })
@@ -101,7 +108,7 @@ describe('POST /users', () => {
 describe('GET /users', () => {
   it('returns list', async () => {
     mocked.user.findMany.mockResolvedValueOnce([sampleUser])
-    const res = await request(app).get('/users')
+    const res = await authed(request(app).get('/users'))
     expect(res.status).toBe(200)
     expect(res.body).toHaveLength(1)
     expect(mocked.user.findMany).toHaveBeenCalledWith({ orderBy: { createdAt: 'desc' } })
@@ -111,14 +118,14 @@ describe('GET /users', () => {
 describe('GET /users/:id', () => {
   it('200 when found', async () => {
     mocked.user.findUnique.mockResolvedValueOnce(sampleUser)
-    const res = await request(app).get('/users/1')
+    const res = await authed(request(app).get('/users/1'))
     expect(res.status).toBe(200)
     expect(res.body.id).toBe(1)
     expect(mocked.user.findUnique).toHaveBeenCalledWith({ where: { id: 1 } })
   })
 
   it('400 on non-numeric id (parseId guard)', async () => {
-    const res = await request(app).get('/users/abc')
+    const res = await authed(request(app).get('/users/abc'))
     expect(res.status).toBe(400)
     expect(res.body.error).toBe('id must be a positive integer')
     expect(mocked.user.findUnique).not.toHaveBeenCalled()
@@ -126,7 +133,7 @@ describe('GET /users/:id', () => {
 
   it('404 when service throws NotFound', async () => {
     mocked.user.findUnique.mockResolvedValueOnce(null)
-    const res = await request(app).get('/users/9999')
+    const res = await authed(request(app).get('/users/9999'))
     expect(res.status).toBe(404)
     expect(res.body.error).toBe('user not found')
   })
@@ -135,7 +142,7 @@ describe('GET /users/:id', () => {
 describe('PATCH /users/:id', () => {
   it('200 on success', async () => {
     mocked.user.update.mockResolvedValueOnce({ ...sampleUser, name: 'New' })
-    const res = await request(app).patch('/users/1').send({ name: 'New' })
+    const res = await authed(request(app).patch('/users/1').send({ name: 'New' }))
     expect(res.status).toBe(200)
     expect(res.body.name).toBe('New')
     expect(mocked.user.update).toHaveBeenCalledWith({ where: { id: 1 }, data: { name: 'New' } })
@@ -143,7 +150,7 @@ describe('PATCH /users/:id', () => {
 
   it('404 when prisma raises P2025 (record not found)', async () => {
     mocked.user.update.mockRejectedValueOnce(prismaError('P2025'))
-    const res = await request(app).patch('/users/9999').send({ name: 'X' })
+    const res = await authed(request(app).patch('/users/9999').send({ name: 'X' }))
     expect(res.status).toBe(404)
   })
 })
@@ -151,7 +158,7 @@ describe('PATCH /users/:id', () => {
 describe('DELETE /users/:id', () => {
   it('204 on success', async () => {
     mocked.user.delete.mockResolvedValueOnce(sampleUser)
-    const res = await request(app).delete('/users/1')
+    const res = await authed(request(app).delete('/users/1'))
     expect(res.status).toBe(204)
     expect(res.body).toEqual({})
     expect(mocked.user.delete).toHaveBeenCalledWith({ where: { id: 1 } })
@@ -159,7 +166,7 @@ describe('DELETE /users/:id', () => {
 
   it('404 when prisma raises P2025', async () => {
     mocked.user.delete.mockRejectedValueOnce(prismaError('P2025'))
-    const res = await request(app).delete('/users/9999')
+    const res = await authed(request(app).delete('/users/9999'))
     expect(res.status).toBe(404)
   })
 })
@@ -169,7 +176,7 @@ describe('DELETE /users/:id', () => {
 describe('GET /users/me', () => {
   it('200 and resolves to the user the gateway header points at', async () => {
     mocked.user.findUnique.mockResolvedValueOnce(sampleUser)
-    const res = await request(app).get('/users/me').set('x-user-id', '1')
+    const res = await authed(request(app).get('/users/me'), 1, 'CUSTOMER')
     expect(res.status).toBe(200)
     expect(res.body).toEqual({ ...sampleUser, createdAt: sampleUser.createdAt.toISOString(), updatedAt: sampleUser.updatedAt.toISOString() })
     expect(mocked.user.findUnique).toHaveBeenCalledWith({ where: { id: 1 } })
@@ -183,14 +190,17 @@ describe('GET /users/me', () => {
   })
 
   it('401 when the gateway header is garbage', async () => {
-    const res = await request(app).get('/users/me').set('x-user-id', 'not-a-number')
+    const res = await request(app)
+      .get('/users/me')
+      .set('x-user-id', 'not-a-number')
+      .set('x-user-role', 'CUSTOMER')
     expect(res.status).toBe(401)
     expect(mocked.user.findUnique).not.toHaveBeenCalled()
   })
 
   it('404 if the user the header points at no longer exists', async () => {
     mocked.user.findUnique.mockResolvedValueOnce(null)
-    const res = await request(app).get('/users/me').set('x-user-id', '999')
+    const res = await authed(request(app).get('/users/me'), 999, 'CUSTOMER')
     expect(res.status).toBe(404)
   })
 })
@@ -198,11 +208,12 @@ describe('GET /users/me', () => {
 describe('PATCH /users/me', () => {
   it('200 and updates the user the gateway header points at — never the body id', async () => {
     mocked.user.update.mockResolvedValueOnce({ ...sampleUser, phone: '01900000000' })
-    const res = await request(app)
-      .patch('/users/me')
-      .set('x-user-id', '1')
+    const res = await authed(
       // a malicious client tries to slip an id; the service must ignore it
-      .send({ phone: '01900000000', id: 999 })
+      request(app).patch('/users/me').send({ phone: '01900000000', id: 999 }),
+      1,
+      'CUSTOMER',
+    )
     expect(res.status).toBe(200)
     expect(mocked.user.update).toHaveBeenCalledWith({ where: { id: 1 }, data: { phone: '01900000000' } })
   })
@@ -214,7 +225,11 @@ describe('PATCH /users/me', () => {
   })
 
   it('400 on invalid body even with a valid caller', async () => {
-    const res = await request(app).patch('/users/me').set('x-user-id', '1').send({ email: 'not-email' })
+    const res = await authed(
+      request(app).patch('/users/me').send({ email: 'not-email' }),
+      1,
+      'CUSTOMER',
+    )
     expect(res.status).toBe(400)
     expect(mocked.user.update).not.toHaveBeenCalled()
   })

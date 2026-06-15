@@ -155,7 +155,11 @@ describe('POST /auth/login', () => {
 describe('passwordHash never leaves the service', () => {
   it('GET /users/:id strips passwordHash from a hash-bearing row', async () => {
     mocked.user.findUnique.mockResolvedValueOnce(dbUser)
-    const res = await request(app).get('/users/7')
+    // self-fetch: caller id matches the requested user, no admin needed
+    const res = await request(app)
+      .get('/users/7')
+      .set('x-user-id', '7')
+      .set('x-user-role', 'CUSTOMER')
     expect(res.status).toBe(200)
     expect(res.body.id).toBe(7)
     expect(res.body).not.toHaveProperty('passwordHash')

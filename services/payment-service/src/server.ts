@@ -6,10 +6,11 @@ import { close as closeEvents, connect as connectEvents } from './events/connect
 import { startConsumer } from './events/consumer'
 import { makeOrderCreatedHandler } from './events/handlers'
 import { startOutboxRelay, stopOutboxRelay } from './events/relay'
+import { log } from './observability/logger'
 
 const app = createApp()
 const server = app.listen(env.PORT, () => {
-  console.log(`payment-service listening on http://localhost:${env.PORT}`)
+  log().info({ port: env.PORT }, 'payment-service listening')
 })
 
 // Phase 3 — connect + start the consumer in the background.
@@ -29,13 +30,13 @@ if (env.RABBITMQ_URL) {
       // Phase 9 — drain OutboxEvent to RabbitMQ.
       startOutboxRelay()
     } catch (err) {
-      console.warn('[events] giving up on RabbitMQ:', (err as Error).message)
+      log().warn({ err: (err as Error).message }, 'giving up on RabbitMQ')
     }
   })()
 }
 
 async function shutdown(signal: string) {
-  console.log(`[${signal}] shutting down...`)
+  log().info({ signal }, 'shutting down')
   server.close(async () => {
     await stopOutboxRelay()
     await closeEvents()

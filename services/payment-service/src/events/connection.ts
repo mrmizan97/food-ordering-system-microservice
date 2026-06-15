@@ -1,6 +1,7 @@
 // Phase 3 — RabbitMQ connection helper. Same shape as the order-service version.
 import amqp, { type ChannelModel, type Channel } from 'amqplib'
 import { EXCHANGE } from './contracts'
+import { log } from '../observability/logger'
 
 // amqplib v0.10+ : amqp.connect() returns ChannelModel, which is what owns createChannel.
 let connection: ChannelModel | null = null
@@ -15,10 +16,10 @@ export async function connect(url: string, attempts = 10, delayMs = 2000): Promi
       connection = await amqp.connect(url)
       channel = await connection.createChannel()
       await channel.assertExchange(EXCHANGE, 'topic', { durable: true })
-      console.log('[events] connected to RabbitMQ')
+      log().info('connected to RabbitMQ')
       return
     } catch (err) {
-      console.warn(`[events] connect attempt ${i}/${attempts} failed:`, (err as Error).message)
+      log().warn({ attempt: i, attempts, err: (err as Error).message }, 'rabbitmq connect failed')
       if (i === attempts) throw err
       await sleep(delayMs)
     }

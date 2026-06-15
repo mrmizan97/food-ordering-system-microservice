@@ -24,3 +24,11 @@ model Notification {
   createdAt DateTime  @default(now())
   updatedAt DateTime  @updatedAt
 }
+
+// Phase 9 — idempotent consumer ledger. Without this, a redelivered event would
+// create a duplicate Notification row (one row per intent is the invariant).
+model ProcessedEvent {
+  eventId     String   @id
+  type        String
+  processedAt DateTime @default(now())
+}

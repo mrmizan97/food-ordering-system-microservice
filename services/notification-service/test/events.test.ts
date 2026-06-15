@@ -2,19 +2,24 @@
 // Mocks prisma so no DB is touched. Drives one event at a time through `handleEvent`
 // and checks the right Notification row would be written.
 
-jest.mock('../src/config/db', () => ({
-  prisma: {
-    notification: {
-      create: jest.fn(),
-    },
-  },
-}))
+// Phase 9 — handler now wraps everything in a Prisma tx (ProcessedEvent dedup
+// + Notification create). Mock $transaction to invoke the cb with our client.
+jest.mock('../src/config/db', () => {
+  const prisma: Record<string, unknown> = {
+    notification: { create: jest.fn() },
+    processedEvent: { create: jest.fn() },
+  }
+  prisma.$transaction = jest.fn((cb: (tx: unknown) => Promise<unknown>) => cb(prisma))
+  return { prisma }
+})
 
 import { prisma } from '../src/config/db'
 import { handleEvent } from '../src/events/handlers'
 
 const mocked = prisma as unknown as {
   notification: { create: jest.Mock }
+  processedEvent: { create: jest.Mock }
+  $transaction: jest.Mock
 }
 
 describe('handleEvent (notification consumer handler)', () => {

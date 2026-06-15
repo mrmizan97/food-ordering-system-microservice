@@ -5,7 +5,13 @@ import type { ConsumeMessage } from 'amqplib'
 import { EXCHANGE, type DomainEvent } from './contracts'
 import { getChannel } from './connection'
 
-export type EventHandler = (event: DomainEvent, requestId?: string) => Promise<void>
+export interface ConsumeContext {
+  /** Phase 9 — stable event identity from the publisher's outbox (AMQP messageId). */
+  eventId?: string
+  requestId?: string
+}
+
+export type EventHandler = (event: DomainEvent, ctx: ConsumeContext) => Promise<void>
 
 interface StartOptions {
   queue: string
@@ -27,12 +33,13 @@ export async function startConsumer(opts: StartOptions): Promise<void> {
 
     const type = msg.fields.routingKey as DomainEvent['type']
     const requestId = readRequestId(msg)
+    const eventId = msg.properties.messageId || undefined
     const tag = requestId ? `[${requestId}]` : '[events]'
     const start = Date.now()
     try {
       const payload = JSON.parse(msg.content.toString())
-      console.log(`${tag} consume ${type}`)
-      await opts.handler({ type, payload } as DomainEvent, requestId)
+      console.log(`${tag} consume ${type} (${eventId ?? 'no-id'})`)
+      await opts.handler({ type, payload } as DomainEvent, { eventId, requestId })
       console.log(`${tag} handled ${type} (${Date.now() - start}ms)`)
       channel.ack(msg)
     } catch (err) {

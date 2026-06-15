@@ -11,6 +11,7 @@
 import type { Prisma } from '@prisma/client'
 import { prisma } from '../config/db'
 import type { DomainEvent } from './contracts'
+import type { ConsumeContext } from './consumer'
 
 /**
  * For order.created we have a real recipient (the customer's email passed through from
@@ -31,12 +32,29 @@ function recipientFor(event: DomainEvent): string {
   return `order:${event.payload.orderId}`
 }
 
-export async function handleEvent(event: DomainEvent): Promise<void> {
-  await prisma.notification.create({
-    data: {
-      type: event.type,
-      recipient: recipientFor(event),
-      payload: event.payload as Prisma.InputJsonValue,
-    },
+export async function handleEvent(
+  event: DomainEvent,
+  ctx: ConsumeContext = {},
+): Promise<void> {
+  // Phase 9 — dedup + create one Notification row in ONE tx. A redelivery
+  // unique-conflicts on ProcessedEvent and bails, so we never persist a
+  // duplicate Notification row.
+  await prisma.$transaction(async (tx) => {
+    if (ctx.eventId) {
+      try {
+        await tx.processedEvent.create({
+          data: { eventId: ctx.eventId, type: event.type },
+        })
+      } catch {
+        return // duplicate — already recorded a notification for this event
+      }
+    }
+    await tx.notification.create({
+      data: {
+        type: event.type,
+        recipient: recipientFor(event),
+        payload: event.payload as Prisma.InputJsonValue,
+      },
+    })
   })
 }

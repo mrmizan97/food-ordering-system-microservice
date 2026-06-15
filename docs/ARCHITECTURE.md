@@ -157,18 +157,18 @@ All five services follow the **same layered shape** — `config/`, `middlewares/
 | **6** | Dockerfile per service + docker-compose | containerization | ✅ done (out of order) — every service has a `Dockerfile`, all 5 wired in `docker-compose.yml` |
 | **7** | passwords, JWT, gateway-verified identity headers | authn/authz, edge security | ✅ done — user-service grows a nullable `passwordHash` + `POST /auth/register` / `POST /auth/login` issuing an HS256 JWT (`{sub, role, email}`, 1d expiry, shared `JWT_SECRET`) ([auth.service.ts](../services/user-service/src/services/auth.service.ts)); `passwordHash` is stripped from every response ([to-public-user.ts](../services/user-service/src/utils/to-public-user.ts)); the gateway verifies the token **once at the edge** (algorithm pinned to HS256, only register/login allowlisted) and mints `x-user-id` / `x-user-role` for downstream while stripping any client-sent copies ([auth.ts](../gateway/src/middlewares/auth.ts), [proxy.ts](../gateway/src/proxy.ts)); compose stops publishing the five service ports — the gateway is the **only ingress**, which is what makes downstream trust in the identity headers sound |
 
-**Current position:** Phases 0–7 complete — the build roadmap is done.
+**Current position:** Phases 0–9 complete; Phase 17 (observability) is the only remaining active skill phase.
 
-All services pass their full test suites (180 tests total, prisma + amqplib mocked — no DB or broker needed):
+All services pass their full test suites (254 tests total, prisma + amqplib mocked — no DB or broker needed):
 
 | Service | Port | Tests |
 |---|---|---|
-| user-service | 4001 | 31 (15 crud + 9 auth + 7 /users/me) |
-| restaurant-service | 4002 | 25 |
-| order-service | 4003 | 63 (31 orders + 5 retry + 7 breaker + 13 http composition + 7 saga) |
-| payment-service | 4004 | 21 (17 crud + 4 event handler) |
-| notification-service | 4005 | 20 (15 crud + 5 event handler) |
-| api-gateway | 4000 | 20 (10 proxy forwarding + correlation id + route matching · 10 edge auth: allowlist, expired/garbage/HS512 tokens, identity forwarding, spoof stripping) |
+| user-service | 4001 | 50 |
+| restaurant-service | 4002 | 47 |
+| order-service | 4003 | 95 (orders + retry + breaker + http composition + saga + authz + outbox-relay + idempotency-key) |
+| payment-service | 4004 | 22 (crud + idempotent event handler) |
+| notification-service | 4005 | 20 (crud + idempotent event handler) |
+| api-gateway | 4000 | 20 (proxy forwarding + correlation id + route matching + edge auth + rate-limit) |
 
 ### Next steps (beyond the roadmap)
 
@@ -333,9 +333,9 @@ Cross-service joins are forbidden — services denormalize what they need from e
 
 | Pattern | Where it shows up | Why it's required |
 |---|---|---|
-| **Outbox + relay** | every service that publishes events touching money or order state | atomic "commit DB + publish event"; today's `publish()` is best-effort |
-| **Idempotent consumers** | every event handler | message redelivery is normal; charging twice is unacceptable |
-| **Idempotency keys on writes** | `POST /orders`, `POST /payments`, `POST /deliveries/:id/accept` | double-tap on mobile is constant |
+| **Outbox + relay** ✅ | every service that publishes events touching money or order state | atomic "commit DB + publish event"; today's `publish()` is best-effort — Phase 9 landed this for order + payment services |
+| **Idempotent consumers** ✅ | every event handler | message redelivery is normal; charging twice is unacceptable — Phase 9 added `ProcessedEvent` dedup in payment, notification, and order-saga handlers |
+| **Idempotency keys on writes** ✅ (POST /orders) | `POST /orders`, `POST /payments`, `POST /deliveries/:id/accept` | double-tap on mobile is constant — Phase 9 wired the `Idempotency-Key` header on `POST /orders`; other write surfaces can follow the same middleware |
 | **Saga timeouts** | a CONFIRMED order with no driver assignment in 5 min must trigger compensation | today the saga is purely event-reactive |
 | **Read models / CQRS** | search-service, "my orders" listing, owner kitchen display | the write store is wrong-shaped for these queries |
 | **Geo indexing** | delivery-service (agent positions), restaurant-service (delivery zones), search-service (restaurants near me) | a normal SQL query can't do "agents within 3 km of this restaurant who are ONLINE and not currently on a job" cheaply |
@@ -362,8 +362,8 @@ The 13-phase marketplace plan above is the **full** picture. Most of it (Phases 
 
 | Phase | Theme | What it teaches | Status |
 |---|---|---|---|
-| **8** | **Authorization** — RBAC + ownership + gateway rate-limit | header-driven authz, per-resource ownership checks, sliding-window rate limiting | active |
-| **9** | **Outbox + idempotency** — atomic event publish, idempotency keys, idempotent consumers (skip real Stripe; fake-provider webhook caller) | the #1 production correctness pattern; transactional outbox, dedup tables, webhook signature verification | active |
+| **8** | **Authorization** — RBAC + ownership + gateway rate-limit | header-driven authz, per-resource ownership checks, sliding-window rate limiting | ✅ done |
+| **9** | **Outbox + idempotency** — atomic event publish, idempotency keys, idempotent consumers | ✅ done — order-service + payment-service write an `OutboxEvent` row in the **same DB tx** as the business write ([outbox.ts](../services/order-service/src/events/outbox.ts), [orders.service.ts](../services/order-service/src/services/orders.service.ts), [payment-service/handlers.ts](../services/payment-service/src/events/handlers.ts)); a background **relay** drains pending rows to RabbitMQ and stamps `sentAt` ([relay.ts](../services/order-service/src/events/relay.ts)); every event carries a stable `eventId` (UUID, AMQP `messageId`); every consumer (payment, notification, order saga) records the inbound `eventId` in `ProcessedEvent` inside the same tx as its side-effect — a redelivered `order.created` unique-conflicts and skips, a redelivered `payment.succeeded` is a noop ([handlers.ts](../services/order-service/src/events/handlers.ts), [confirmAndAnnounce](../services/order-service/src/services/orders.service.ts)); the saga compensation path uses the same idempotent shape; `POST /orders` accepts an **`Idempotency-Key` header** scoped by `(key, caller, method, path)` — replays cache, cross-caller reuse → 422 ([idempotency.ts](../services/order-service/src/middlewares/idempotency.ts)). |
 | **17** | **Observability** — OpenTelemetry traces (Jaeger), Loki+Promtail logs, Prometheus metrics+RED, Grafana dashboards | the "I can't ship to prod without this" stack |  active |
 
 **Queued next** (after 8/9/17 — each is its own focused session, not bundled into the same diff):

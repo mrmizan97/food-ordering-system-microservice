@@ -3,6 +3,7 @@
 import http from 'node:http'
 import type { Request, Response } from 'express'
 import { matchRoute, type RouteTable } from './routes'
+import { log } from './observability/logger'
 
 const HOP_BY_HOP = new Set([
   'connection',
@@ -68,7 +69,10 @@ export function makeProxy(table: RouteTable, opts: ProxyOptions = {}) {
     })
 
     upstream.on('error', (err) => {
-      console.error(`[${req.id}] proxy ${req.method} ${req.url} -> ${route.target.host}: ${err.message}`)
+      log().error(
+        { method: req.method, path: req.url, target: route.target.host, err: err.message },
+        'proxy upstream error',
+      )
       if (res.headersSent) return res.end()
       const timedOut = err.message === 'upstream timeout'
       res

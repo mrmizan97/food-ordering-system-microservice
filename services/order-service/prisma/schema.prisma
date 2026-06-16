@@ -21,6 +21,7 @@ model Order {
   status       OrderStatus @default(PENDING)
   totalCents   Int
   items        OrderItem[]
+  rating       Rating?
   createdAt    DateTime    @default(now())
   updatedAt    DateTime    @updatedAt
 
@@ -50,6 +51,26 @@ enum OrderStatus {
   OUT_FOR_DELIVERY
   DELIVERED
   CANCELLED
+}
+
+// Block G — customer ratings. The order knows everyone (customer, restaurant,
+// driver) so the rating lives here rather than in either of the other services.
+// One rating per order (the @unique on orderId enforces this at the DB layer);
+// later edits go through PATCH, not a second POST.
+model Rating {
+  id               Int      @id @default(autoincrement())
+  orderId          Int      @unique
+  order            Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  customerId       Int      // -> user-service User.id (cross-service ref)
+  restaurantId    Int      // -> restaurant-service Restaurant.id
+  driverId         Int?     // -> delivery-service Driver.id (nullable until block E lands)
+  restaurantRating Int      // 1..5, enforced at the service layer + Zod
+  driverRating     Int?     // 1..5, nullable when the customer skips it
+  comment          String?
+  createdAt        DateTime @default(now())
+
+  @@index([restaurantId])
+  @@index([driverId])
 }
 
 // Phase 9 — transactional outbox.

@@ -2,10 +2,12 @@
 // No DELETE on orders: an order is cancelled via PATCH /:id/status -> CANCELLED, not deleted.
 import { Router } from 'express'
 import { ordersController } from '../controllers/orders.controller'
+import { ratingsController } from '../controllers/ratings.controller'
 import { validateBody } from '../middlewares/validate'
 import { idempotency } from '../middlewares/idempotency'
 import { asyncHandler } from '../utils/async-handler'
 import { createOrderSchema, updateOrderStatusSchema } from '../schemas/orders.schema'
+import { createRatingSchema } from '../schemas/ratings.schema'
 
 export const ordersRouter = Router()
 
@@ -23,3 +25,11 @@ ordersRouter.patch(
   validateBody(updateOrderStatusSchema),
   asyncHandler(ordersController.updateStatus),
 )
+
+// Block G — customer-submitted ratings, one per order, only after DELIVERED.
+ordersRouter.post(
+  '/:id/rate',
+  validateBody(createRatingSchema),
+  asyncHandler(ratingsController.create),
+)
+ordersRouter.get('/:id/rating', asyncHandler(ratingsController.getByOrderId))

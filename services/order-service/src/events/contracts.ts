@@ -36,4 +36,18 @@ export type OrderConfirmed = {
   payload: { orderId: number; restaurantId: number }
 }
 
-export type DomainEvent = OrderCreated | PaymentSucceeded | PaymentFailed | OrderConfirmed
+// Block G — published by order-service after a customer submits POST /orders/:id/rate.
+// restaurant-service consumes it to update its denormalised Restaurant.rating column;
+// delivery-service (block E) will consume it later to update Driver.rating.
+export type OrderRated = {
+  type: 'order.rated'
+  payload: {
+    orderId: number
+    restaurantId: number
+    driverId: number | null
+    restaurantRating: number
+    driverRating: number | null
+  }
+}
+
+export type DomainEvent = OrderCreated | PaymentSucceeded | PaymentFailed | OrderConfirmed | OrderRated

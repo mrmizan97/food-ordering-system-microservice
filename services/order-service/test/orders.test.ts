@@ -28,6 +28,7 @@ jest.mock('../src/config/db', () => {
     outboxEvent: { create: jest.fn() },
     idempotencyKey: { findUnique: jest.fn(), create: jest.fn() },
     processedEvent: { create: jest.fn() },
+    rating: { create: jest.fn(), findUnique: jest.fn() },
     $queryRaw: jest.fn(),
     $disconnect: jest.fn(),
   }

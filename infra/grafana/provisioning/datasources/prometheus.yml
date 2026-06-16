@@ -1,0 +1,14 @@
+# Grafana datasource provisioning — Prometheus alongside the Loki datasource
+# we already provisioned in Phase 17a. Both are pre-wired on first boot.
+apiVersion: 1
+
+datasources:
+  - name: Prometheus
+    # uid is referenced by the provisioned dashboard JSON (foodrush-red),
+    # pinning it here so the dashboard auto-resolves without manual relinking
+    uid: Prometheus
+    type: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    isDefault: false
+    editable: true

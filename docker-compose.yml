@@ -181,6 +181,41 @@ services:
       - loki
     restart: unless-stopped
 
+  # Phase 17b — Prometheus scrapes /metrics from every app service on 5s
+  # interval (see infra/prometheus/prometheus.yml) and stores time series
+  # for the Grafana RED dashboard to query.
+  prometheus:
+    image: prom/prometheus:v2.51.2
+    container_name: foodrush-prometheus
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=15d
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./infra/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    restart: unless-stopped
+
+  # Phase 17c — Tempo accepts OTLP traces (gRPC :4317, HTTP :4318) from every
+  # app service via @opentelemetry/sdk-node. Stores them on a local volume for
+  # 24h (see infra/tempo/tempo.yml). Grafana queries it via the provisioned
+  # Tempo datasource and links log lines ↔ flame graphs via the shared traceId
+  # label that promtail already lifts from the JSON Pino output.
+  tempo:
+    image: grafana/tempo:2.5.0
+    container_name: foodrush-tempo
+    command: ["-config.file=/etc/tempo/tempo.yml"]
+    ports:
+      - "3200:3200"       # Tempo HTTP API (Grafana datasource talks here)
+      - "4317:4317"       # OTLP gRPC ingest
+      - "4318:4318"       # OTLP HTTP ingest
+    volumes:
+      - ./infra/tempo/tempo.yml:/etc/tempo/tempo.yml:ro
+      - tempo-data:/var/tempo
+    restart: unless-stopped
+
   grafana:
     image: grafana/grafana-oss:10.4.0
     container_name: foodrush-grafana
@@ -191,11 +226,15 @@ services:
       GF_AUTH_ANONYMOUS_ENABLED: "true"
       GF_AUTH_ANONYMOUS_ORG_ROLE: Admin
       GF_AUTH_DISABLE_LOGIN_FORM: "true"
+      # Phase 17c — enable the trace-to-logs / logs-to-trace UX
+      GF_FEATURE_TOGGLES_ENABLE: "traceqlEditor traceToMetrics"
     volumes:
       - ./infra/grafana/provisioning:/etc/grafana/provisioning:ro
       - grafana-data:/var/lib/grafana
     depends_on:
       - loki
+      - prometheus
+      - tempo
     restart: unless-stopped
 
 volumes:
@@ -203,3 +242,5 @@ volumes:
   loki-data:
   promtail-data:
   grafana-data:
+  prometheus-data:
+  tempo-data:

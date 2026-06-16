@@ -1,0 +1,64 @@
+{
+  "annotations": { "list": [] },
+  "editable": true,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 0,
+  "id": null,
+  "links": [],
+  "liveNow": false,
+  "panels": [
+    {
+      "datasource": { "type": "tempo", "uid": "Tempo" },
+      "gridPos": { "h": 16, "w": 24, "x": 0, "y": 0 },
+      "id": 1,
+      "options": {
+        "queryType": "traceql"
+      },
+      "targets": [
+        {
+          "datasource": { "type": "tempo", "uid": "Tempo" },
+          "queryType": "traceql",
+          "query": "{ resource.service.name=~\".+\" }",
+          "limit": 50,
+          "tableType": "traces",
+          "refId": "A"
+        }
+      ],
+      "title": "Recent traces across all services (TraceQL)",
+      "description": "Click a row to open the flame graph. Use the search UI to filter by service / duration / span attribute.",
+      "type": "table"
+    },
+    {
+      "datasource": { "type": "tempo", "uid": "Tempo" },
+      "gridPos": { "h": 16, "w": 24, "x": 0, "y": 16 },
+      "id": 2,
+      "options": {
+        "queryType": "traceql"
+      },
+      "targets": [
+        {
+          "datasource": { "type": "tempo", "uid": "Tempo" },
+          "queryType": "traceql",
+          "query": "{ duration > 200ms }",
+          "limit": 30,
+          "tableType": "traces",
+          "refId": "A"
+        }
+      ],
+      "title": "Slow traces (> 200ms)",
+      "description": "Quick filter on long-running traces — expand to see the dominating span.",
+      "type": "table"
+    }
+  ],
+  "refresh": "30s",
+  "schemaVersion": 39,
+  "tags": ["foodrush", "traces", "phase-17c"],
+  "templating": { "list": [] },
+  "time": { "from": "now-1h", "to": "now" },
+  "timepicker": {},
+  "timezone": "",
+  "title": "Foodrush — Distributed Traces",
+  "uid": "foodrush-traces",
+  "version": 1,
+  "weekStart": ""
+}

@@ -1,0 +1,39 @@
+# Phase 17c — Tempo datasource, pre-wired on first boot.
+#
+# `tracesToLogsV2` makes every span node in a flame graph clickable → Loki
+# search for `{traceId="<traceId>"}`. The traceId label is already lifted out
+# of the Pino JSON by promtail (see infra/promtail/promtail-config.yml).
+#
+# `serviceMap` enables Grafana's Service Graph panel (powered by Tempo's local
+# metrics generator configured in infra/tempo/tempo.yml).
+apiVersion: 1
+
+datasources:
+  - name: Tempo
+    uid: Tempo
+    type: tempo
+    access: proxy
+    url: http://tempo:3200
+    isDefault: false
+    editable: true
+    jsonData:
+      tracesToLogsV2:
+        datasourceUid: Loki
+        tags:
+          - key: 'service.name'
+            value: 'service'
+        # filter Loki by the traceId we add to every log record
+        filterByTraceID: true
+        filterBySpanID: false
+        customQuery: true
+        query: '{service=~"foodrush-.+"} | json | traceId=`$${__span.traceId}`'
+      tracesToMetrics:
+        datasourceUid: Prometheus
+      serviceMap:
+        datasourceUid: Prometheus
+      nodeGraph:
+        enabled: true
+      search:
+        hide: false
+      lokiSearch:
+        datasourceUid: Loki

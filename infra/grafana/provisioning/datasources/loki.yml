@@ -1,8 +1,11 @@
 # Grafana datasource provisioning — Loki is wired up on first boot, no clicks.
+# Phase 17c — derivedFields makes every `traceId=...` value in a Pino log line
+# clickable; clicking opens the Tempo flame graph for that trace.
 apiVersion: 1
 
 datasources:
   - name: Loki
+    uid: Loki
     type: loki
     access: proxy
     url: http://loki:3100
@@ -10,3 +13,9 @@ datasources:
     editable: true
     jsonData:
       maxLines: 1000
+      derivedFields:
+        - name: TraceID
+          # match a traceId value emitted by the JSON Pino logger
+          matcherRegex: '"traceId":"([0-9a-f]{32})"'
+          url: '$${__value.raw}'
+          datasourceUid: Tempo

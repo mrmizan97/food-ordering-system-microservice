@@ -1,0 +1,44 @@
+# Prometheus scrape config — one job per service.
+#
+# Targets use the docker-compose service name (e.g. order-service:4003)
+# because Prometheus runs in the same network and resolves names via the
+# embedded DNS. Each service exposes /metrics on its own PORT.
+#
+# 5s scrape interval is fine for a dev laptop; production tightens it to
+# 15s and adds an alertmanager target. evaluation_interval drives the
+# recording-rule cadence (we don't use rules yet, but the field is required).
+global:
+  scrape_interval: 5s
+  evaluation_interval: 15s
+  external_labels:
+    env: dev
+
+scrape_configs:
+  - job_name: api-gateway
+    static_configs:
+      - targets: ['api-gateway:4000']
+
+  - job_name: user-service
+    static_configs:
+      - targets: ['user-service:4001']
+
+  - job_name: restaurant-service
+    static_configs:
+      - targets: ['restaurant-service:4002']
+
+  - job_name: order-service
+    static_configs:
+      - targets: ['order-service:4003']
+
+  - job_name: payment-service
+    static_configs:
+      - targets: ['payment-service:4004']
+
+  - job_name: notification-service
+    static_configs:
+      - targets: ['notification-service:4005']
+
+  # Prometheus scrapes itself so we can see scrape health (up{} per target).
+  - job_name: prometheus
+    static_configs:
+      - targets: ['localhost:9090']

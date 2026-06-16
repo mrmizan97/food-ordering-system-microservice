@@ -7,6 +7,9 @@ export const createMenuItemSchema = z.object({
   description: z.string().optional(),
   priceCents: z.number().int().nonnegative(),
   isAvailable: z.boolean().optional(),
+  // Block B — owners can group items under a MenuItemCategory they own. nullable
+  // so the field can also be removed on PATCH (sets the FK back to NULL).
+  categoryId: z.number().int().positive().optional(),
 })
 
 export const updateMenuItemSchema = z.object({
@@ -14,6 +17,7 @@ export const updateMenuItemSchema = z.object({
   description: z.string().nullable().optional(),
   priceCents: z.number().int().nonnegative().optional(),
   isAvailable: z.boolean().optional(),
+  categoryId: z.number().int().positive().nullable().optional(),
 })
 
 export type CreateMenuItemInput = z.infer<typeof createMenuItemSchema>

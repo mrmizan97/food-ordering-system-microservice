@@ -1,6 +1,10 @@
 // business logic — owns the data, knows nothing about HTTP
 import { prisma } from '../config/db'
-import type { CreateRestaurantInput, UpdateRestaurantInput } from '../schemas/restaurants.schema'
+import type {
+  CreateRestaurantInput,
+  ListRestaurantsFilter,
+  UpdateRestaurantInput,
+} from '../schemas/restaurants.schema'
 import { NotFound } from '../utils/http-error'
 
 export const restaurantsService = {
@@ -8,8 +12,14 @@ export const restaurantsService = {
     return prisma.restaurant.create({ data })
   },
 
-  list() {
-    return prisma.restaurant.findMany({ orderBy: { createdAt: 'desc' } })
+  // Block B — `where` is built from optional filters so an unfiltered call still
+  // returns everything (back-compat). Indexes on cuisine + isOpen keep this cheap.
+  list(filter: ListRestaurantsFilter = {}) {
+    const where: Record<string, unknown> = {}
+    if (filter.cuisine !== undefined) where.cuisine = filter.cuisine
+    if (filter.openNow === true) where.isOpen = true
+    if (filter.minRating !== undefined) where.rating = { gte: filter.minRating }
+    return prisma.restaurant.findMany({ where, orderBy: { createdAt: 'desc' } })
   },
 
   async getById(id: number) {

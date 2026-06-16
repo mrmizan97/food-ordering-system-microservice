@@ -3,10 +3,12 @@
 import { Router } from 'express'
 import { restaurantsController } from '../controllers/restaurants.controller'
 import { menuItemsController } from '../controllers/menu-items.controller'
+import { categoriesController } from '../controllers/categories.controller'
 import { validateBody } from '../middlewares/validate'
 import { asyncHandler } from '../utils/async-handler'
 import { createRestaurantSchema, updateRestaurantSchema } from '../schemas/restaurants.schema'
 import { createMenuItemSchema } from '../schemas/menu-items.schema'
+import { createCategorySchema, updateCategorySchema } from '../schemas/categories.schema'
 
 export const restaurantsRouter = Router()
 
@@ -30,3 +32,18 @@ restaurantsRouter.post(
   asyncHandler(menuItemsController.createForRestaurant),
 )
 restaurantsRouter.get('/:id/menu-items', asyncHandler(menuItemsController.listForRestaurant))
+
+// Block B — categories nested under their parent restaurant. We use :restaurantId
+// (not :id) so the inner :id can identify the category itself on PATCH/DELETE.
+restaurantsRouter.get('/:restaurantId/categories', asyncHandler(categoriesController.list))
+restaurantsRouter.post(
+  '/:restaurantId/categories',
+  validateBody(createCategorySchema),
+  asyncHandler(categoriesController.create),
+)
+restaurantsRouter.patch(
+  '/:restaurantId/categories/:id',
+  validateBody(updateCategorySchema),
+  asyncHandler(categoriesController.update),
+)
+restaurantsRouter.delete('/:restaurantId/categories/:id', asyncHandler(categoriesController.remove))

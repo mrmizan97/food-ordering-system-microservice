@@ -29,6 +29,13 @@ jest.mock('../src/config/db', () => ({
       update: jest.fn(),
       delete: jest.fn(),
     },
+    menuItemCategory: {
+      create: jest.fn(),
+      findMany: jest.fn(),
+      findUnique: jest.fn(),
+      update: jest.fn(),
+      delete: jest.fn(),
+    },
     $queryRaw: jest.fn(),
     $disconnect: jest.fn(),
   },
@@ -41,6 +48,13 @@ import { prisma } from '../src/config/db'
 const app = createApp()
 const mocked = prisma as unknown as {
   restaurant: {
+    create: jest.Mock
+    findMany: jest.Mock
+    findUnique: jest.Mock
+    update: jest.Mock
+    delete: jest.Mock
+  }
+  menuItemCategory: {
     create: jest.Mock
     findMany: jest.Mock
     findUnique: jest.Mock
@@ -127,12 +141,79 @@ describe('POST /restaurants', () => {
 })
 
 describe('GET /restaurants', () => {
-  it('returns list', async () => {
+  it('returns list with no filters', async () => {
     mocked.restaurant.findMany.mockResolvedValueOnce([sampleRestaurant])
     const res = await request(app).get('/restaurants')
     expect(res.status).toBe(200)
     expect(res.body).toHaveLength(1)
-    expect(mocked.restaurant.findMany).toHaveBeenCalledWith({ orderBy: { createdAt: 'desc' } })
+    expect(mocked.restaurant.findMany).toHaveBeenCalledWith({
+      where: {},
+      orderBy: { createdAt: 'desc' },
+    })
+  })
+
+  // Block B — query-string filters land on the prisma `where` clause.
+  it('filters by ?cuisine=Italian', async () => {
+    mocked.restaurant.findMany.mockResolvedValueOnce([])
+    const res = await request(app).get('/restaurants').query({ cuisine: 'Italian' })
+    expect(res.status).toBe(200)
+    expect(mocked.restaurant.findMany).toHaveBeenCalledWith({
+      where: { cuisine: 'Italian' },
+      orderBy: { createdAt: 'desc' },
+    })
+  })
+
+  it('filters by ?openNow=true', async () => {
+    mocked.restaurant.findMany.mockResolvedValueOnce([])
+    const res = await request(app).get('/restaurants').query({ openNow: 'true' })
+    expect(res.status).toBe(200)
+    expect(mocked.restaurant.findMany).toHaveBeenCalledWith({
+      where: { isOpen: true },
+      orderBy: { createdAt: 'desc' },
+    })
+  })
+
+  it('filters by ?minRating=4', async () => {
+    mocked.restaurant.findMany.mockResolvedValueOnce([])
+    const res = await request(app).get('/restaurants').query({ minRating: '4' })
+    expect(res.status).toBe(200)
+    expect(mocked.restaurant.findMany).toHaveBeenCalledWith({
+      where: { rating: { gte: 4 } },
+      orderBy: { createdAt: 'desc' },
+    })
+  })
+
+  it('combines all three filters', async () => {
+    mocked.restaurant.findMany.mockResolvedValueOnce([])
+    const res = await request(app)
+      .get('/restaurants')
+      .query({ cuisine: 'Thai', openNow: 'true', minRating: '4.5' })
+    expect(res.status).toBe(200)
+    expect(mocked.restaurant.findMany).toHaveBeenCalledWith({
+      where: { cuisine: 'Thai', isOpen: true, rating: { gte: 4.5 } },
+      orderBy: { createdAt: 'desc' },
+    })
+  })
+
+  it('400 on minRating > 5', async () => {
+    const res = await request(app).get('/restaurants').query({ minRating: '7' })
+    expect(res.status).toBe(400)
+    expect(mocked.restaurant.findMany).not.toHaveBeenCalled()
+  })
+
+  it('400 on garbage openNow value', async () => {
+    const res = await request(app).get('/restaurants').query({ openNow: 'maybe' })
+    expect(res.status).toBe(400)
+  })
+
+  it('openNow=false is accepted but does not constrain the query (full list)', async () => {
+    mocked.restaurant.findMany.mockResolvedValueOnce([])
+    const res = await request(app).get('/restaurants').query({ openNow: 'false' })
+    expect(res.status).toBe(200)
+    expect(mocked.restaurant.findMany).toHaveBeenCalledWith({
+      where: {},
+      orderBy: { createdAt: 'desc' },
+    })
   })
 })
 
@@ -327,5 +408,137 @@ describe('x-request-id (correlation middleware)', () => {
     mocked.$queryRaw.mockResolvedValueOnce([{ '?column?': 1 }])
     const res = await request(app).get('/health')
     expect(res.headers['x-request-id']).toMatch(/^[0-9a-f-]{36}$/)
+  })
+})
+
+// Block B — menu-item categories nested under their parent restaurant.
+const sampleCategory = (overrides: Record<string, unknown> = {}) => ({
+  id: 10,
+  restaurantId: 1,
+  name: 'Starters',
+  sortOrder: 0,
+  createdAt: new Date('2026-06-16T00:00:00Z'),
+  updatedAt: new Date('2026-06-16T00:00:00Z'),
+  ...overrides,
+})
+
+describe('GET /restaurants/:restaurantId/categories', () => {
+  it('200 returns categories sorted by sortOrder then name', async () => {
+    mocked.menuItemCategory.findMany.mockResolvedValueOnce([sampleCategory()])
+    const res = await authed(request(app).get('/restaurants/1/categories'), 42, 'CUSTOMER')
+    expect(res.status).toBe(200)
+    expect(mocked.menuItemCategory.findMany).toHaveBeenCalledWith({
+      where: { restaurantId: 1 },
+      orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
+    })
+  })
+})
+
+describe('POST /restaurants/:restaurantId/categories', () => {
+  it('201 when the caller owns the restaurant', async () => {
+    mocked.restaurant.findUnique.mockResolvedValueOnce({ ownerId: 42 })
+    mocked.menuItemCategory.create.mockResolvedValueOnce(sampleCategory())
+    const res = await authed(
+      request(app).post('/restaurants/1/categories').send({ name: 'Starters' }),
+      42,
+      'RESTAURANT_OWNER',
+    )
+    expect(res.status).toBe(201)
+    expect(mocked.menuItemCategory.create).toHaveBeenCalledWith({
+      data: { name: 'Starters', restaurantId: 1 },
+    })
+  })
+
+  it('403 when the caller does not own the restaurant', async () => {
+    mocked.restaurant.findUnique.mockResolvedValueOnce({ ownerId: 99 })
+    const res = await authed(
+      request(app).post('/restaurants/1/categories').send({ name: 'Starters' }),
+      42,
+      'RESTAURANT_OWNER',
+    )
+    expect(res.status).toBe(403)
+    expect(mocked.menuItemCategory.create).not.toHaveBeenCalled()
+  })
+
+  it('404 when the parent restaurant does not exist', async () => {
+    mocked.restaurant.findUnique.mockResolvedValueOnce(null)
+    const res = await authed(
+      request(app).post('/restaurants/999/categories').send({ name: 'Starters' }),
+      42,
+      'RESTAURANT_OWNER',
+    )
+    expect(res.status).toBe(404)
+  })
+
+  it('400 on empty name', async () => {
+    const res = await authed(
+      request(app).post('/restaurants/1/categories').send({ name: '' }),
+      42,
+      'RESTAURANT_OWNER',
+    )
+    expect(res.status).toBe(400)
+  })
+
+  it('ADMIN bypasses the ownership gate', async () => {
+    mocked.restaurant.findUnique.mockResolvedValueOnce({ ownerId: 99 })
+    mocked.menuItemCategory.create.mockResolvedValueOnce(sampleCategory())
+    const res = await authed(
+      request(app).post('/restaurants/1/categories').send({ name: 'Starters' }),
+      1,
+      'ADMIN',
+    )
+    expect(res.status).toBe(201)
+  })
+})
+
+describe('PATCH /restaurants/:restaurantId/categories/:id', () => {
+  it('200 when owner patches their own restaurant\'s category', async () => {
+    mocked.restaurant.findUnique.mockResolvedValueOnce({ ownerId: 42 })
+    mocked.menuItemCategory.findUnique.mockResolvedValueOnce(sampleCategory())
+    mocked.menuItemCategory.update.mockResolvedValueOnce(sampleCategory({ name: 'Appetizers' }))
+    const res = await authed(
+      request(app).patch('/restaurants/1/categories/10').send({ name: 'Appetizers' }),
+      42,
+      'RESTAURANT_OWNER',
+    )
+    expect(res.status).toBe(200)
+    expect(res.body.name).toBe('Appetizers')
+  })
+
+  it('400 when the category does not belong to the URL\'s restaurantId', async () => {
+    mocked.restaurant.findUnique.mockResolvedValueOnce({ ownerId: 42 })
+    mocked.menuItemCategory.findUnique.mockResolvedValueOnce(sampleCategory({ restaurantId: 2 }))
+    const res = await authed(
+      request(app).patch('/restaurants/1/categories/10').send({ name: 'theft' }),
+      42,
+      'RESTAURANT_OWNER',
+    )
+    expect(res.status).toBe(400)
+    expect(mocked.menuItemCategory.update).not.toHaveBeenCalled()
+  })
+})
+
+describe('DELETE /restaurants/:restaurantId/categories/:id', () => {
+  it('204 on owner deletion', async () => {
+    mocked.restaurant.findUnique.mockResolvedValueOnce({ ownerId: 42 })
+    mocked.menuItemCategory.findUnique.mockResolvedValueOnce(sampleCategory())
+    mocked.menuItemCategory.delete.mockResolvedValueOnce(sampleCategory())
+    const res = await authed(
+      request(app).delete('/restaurants/1/categories/10'),
+      42,
+      'RESTAURANT_OWNER',
+    )
+    expect(res.status).toBe(204)
+  })
+
+  it('403 when the caller does not own the parent restaurant', async () => {
+    mocked.restaurant.findUnique.mockResolvedValueOnce({ ownerId: 99 })
+    const res = await authed(
+      request(app).delete('/restaurants/1/categories/10'),
+      42,
+      'RESTAURANT_OWNER',
+    )
+    expect(res.status).toBe(403)
+    expect(mocked.menuItemCategory.delete).not.toHaveBeenCalled()
   })
 })

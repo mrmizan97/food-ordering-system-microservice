@@ -15,28 +15,62 @@ datasource db {
 }
 
 model Restaurant {
-  id        Int        @id @default(autoincrement())
-  ownerId   Int
-  name      String
-  address   String
-  isOpen    Boolean    @default(true)
-  createdAt DateTime   @default(now())
-  updatedAt DateTime   @updatedAt
-  menuItems MenuItem[]
+  id         Int                 @id @default(autoincrement())
+  ownerId    Int
+  name       String
+  address    String
+  // Block B — single cuisine label per restaurant (Italian, Bengali, Thai...).
+  // Free-text rather than an enum so a new cuisine never needs a migration.
+  cuisine    String?
+  // Block B — aggregate rating displayed on browse. Read-write: written by
+  // Block G's rating-submission flow (denormalised so /restaurants list queries
+  // don't have to JOIN against order-service). 0 means "no ratings yet".
+  rating     Float               @default(0)
+  isOpen     Boolean             @default(true)
+  createdAt  DateTime            @default(now())
+  updatedAt  DateTime            @updatedAt
+  menuItems  MenuItem[]
+  categories MenuItemCategory[]
 
   @@index([ownerId])
+  @@index([cuisine])
+  @@index([isOpen])
+}
+
+// Block B — menu items now group under a category owned by the restaurant.
+// Categories are scoped to a restaurant (a "Starters" at restaurant 1 is a
+// different row than "Starters" at restaurant 2) so an owner can rename or
+// reorder without touching anyone else's data.
+model MenuItemCategory {
+  id           Int        @id @default(autoincrement())
+  restaurantId Int
+  restaurant   Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  name         String
+  sortOrder    Int        @default(0)
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+  menuItems    MenuItem[]
+
+  @@unique([restaurantId, name])
+  @@index([restaurantId])
 }
 
 model MenuItem {
-  id           Int        @id @default(autoincrement())
+  id           Int               @id @default(autoincrement())
   restaurantId Int
+  // Block B — nullable on purpose: pre-block menu items don't belong to any
+  // category, and the owner can add a category later without a forced backfill.
+  categoryId   Int?
   name         String
   description  String?
   priceCents   Int
-  isAvailable  Boolean    @default(true)
-  createdAt    DateTime   @default(now())
-  updatedAt    DateTime   @updatedAt
-  restaurant   Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  isAvailable  Boolean           @default(true)
+  createdAt    DateTime          @default(now())
+  updatedAt    DateTime          @updatedAt
+  restaurant   Restaurant        @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  // SetNull because deleting a category shouldn't delete the menu item itself.
+  category     MenuItemCategory? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
 
   @@index([restaurantId])
+  @@index([categoryId])
 }

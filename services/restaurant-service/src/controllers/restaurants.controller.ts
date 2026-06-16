@@ -2,9 +2,10 @@
 // reads = public (browse). writes = owner-of-this-restaurant or ADMIN.
 import type { Request, Response } from 'express'
 import { restaurantsService } from '../services/restaurants.service'
+import { listRestaurantsFilterSchema } from '../schemas/restaurants.schema'
 import { parseId } from '../utils/parse-id'
 import { requireRole, requireOwnerOrAdmin } from '../utils/caller'
-import { NotFound } from '../utils/http-error'
+import { BadRequest, NotFound } from '../utils/http-error'
 
 export const restaurantsController = {
   async create(req: Request, res: Response) {
@@ -16,9 +17,14 @@ export const restaurantsController = {
     res.status(201).json(restaurant)
   },
 
-  async list(_req: Request, res: Response) {
-    // browse is public — gateway already required a token, that's enough
-    res.json(await restaurantsService.list())
+  async list(req: Request, res: Response) {
+    // browse is public — gateway already required a token, that's enough.
+    // Block B — parses ?cuisine, ?openNow, ?minRating; rejects bad shapes with 400.
+    const parsed = listRestaurantsFilterSchema.safeParse(req.query)
+    if (!parsed.success) {
+      throw BadRequest(parsed.error.issues[0]?.message ?? 'invalid filter')
+    }
+    res.json(await restaurantsService.list(parsed.data))
   },
 
   async getById(req: Request, res: Response) {

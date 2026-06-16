@@ -13,15 +13,42 @@ datasource db {
 }
 
 model User {
-  id           Int      @id @default(autoincrement())
+  id           Int       @id @default(autoincrement())
   name         String
-  email        String   @unique
+  email        String    @unique
   phone        String?
   // nullable: users created before Phase 7 (or via admin CRUD) have no password yet
   passwordHash String?
-  role         Role     @default(CUSTOMER)
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  role         Role      @default(CUSTOMER)
+  addresses    Address[]
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+}
+
+// Block A — a customer can save many delivery addresses (home, office, friend's
+// place). order-service references `addressId` when placing an order; the address
+// itself never leaves user-service (other services only ever see the id).
+model Address {
+  id         Int      @id @default(autoincrement())
+  userId     Int
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  label      String   // free-text — "home", "office", "Mom's", etc.
+  line1      String
+  line2      String?
+  city       String
+  postalCode String?
+  // optional lat/lng for the delivery-service's nearest-driver assignment (block E).
+  // not enforcing geo type — Float pair keeps Prisma + Postgres dead simple.
+  lat        Float?
+  lng        Float?
+  // only one default per user is enforced at the service layer (set-default unsets
+  // the previous one inside the same tx). A partial unique index would do it at the
+  // DB layer but adds Prisma-side ergonomic friction for a low-traffic write.
+  isDefault  Boolean  @default(false)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([userId])
 }
 
 enum Role {

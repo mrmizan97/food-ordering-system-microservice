@@ -282,6 +282,8 @@ food-ordering-microservices/
 ├── docker-compose.yml          ← all 13 containers
 ├── docs/
 │   ├── ARCHITECTURE.md         ← the design doc — read this for the why behind every choice
+│   ├── PLAN.md                 ← roadmaps (engineering-skill phases + MVP product blocks)
+│   ├── PROGRESS_TRACKER.md     ← what's actually shipped right now (the only "status" source)
 │   └── OBSERVABILITY_PLAN.md   ← logs / metrics / traces design notes
 ├── gateway/                    ← api-gateway (TypeScript, no framework)
 ├── services/
@@ -289,7 +291,8 @@ food-ordering-microservices/
 │   ├── restaurant-service/
 │   ├── order-service/          ← saga lives here
 │   ├── payment-service/
-│   └── notification-service/
+│   ├── notification-service/
+│   └── delivery-service/       ← drivers + assignments (Block E)
 ├── infra/
 │   ├── postgres/               ← one-time DB init (one DB per service)
 │   ├── loki/                   ← Loki single-binary config (Phase 17a)
@@ -313,7 +316,7 @@ This is a deep-dive on backend engineering patterns. The following are deliberat
 - Audit service + secrets vault + PITR backups (queued — Phase 20)
 - Real Stripe / Twilio / SendGrid integrations — the fake payment-service exists specifically to drive saga compensation paths
 
-The full marketplace target (15 services, 4 actor surfaces, dynamic pricing, etc.) is in [docs/ARCHITECTURE.md §9b](docs/ARCHITECTURE.md). The engineering-skill-only ordering is in §9b.8.
+The full marketplace target (15 services, 4 actor surfaces, dynamic pricing, etc.) is in [docs/ARCHITECTURE.md §9b](docs/ARCHITECTURE.md). The engineering-skill ordering and the MVP product-feature blocks live in [docs/PLAN.md](docs/PLAN.md). What's actually shipped today is in [docs/PROGRESS_TRACKER.md](docs/PROGRESS_TRACKER.md).
 
 ---
 

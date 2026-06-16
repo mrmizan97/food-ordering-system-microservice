@@ -1,8 +1,9 @@
 // Assignment business logic.
 //
 // On order.confirmed: look up the restaurant's lat/lng, rank online drivers
-// by Haversine distance to it, offer to the nearest. We don't loop here —
-// decline / expiry retries are a follow-up (see ARCHITECTURE §9b.8a Block E).
+// by Haversine distance to it, offer to the nearest. On decline, the same
+// helper is invoked to try the next nearest driver — see `decline` below for
+// the 3-try cascade cap.
 //
 // The assignment + the OutboxEvent (delivery.assigned) are created in one
 // transaction so the order-service consumer can't see the event without the

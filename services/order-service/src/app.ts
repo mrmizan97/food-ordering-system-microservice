@@ -4,6 +4,7 @@ import { correlationId } from './middlewares/correlation-id'
 import { errorHandler } from './middlewares/error-handler'
 import { prisma } from './config/db'
 import { ordersRouter } from './routes/orders.routes'
+import { cartRouter } from './routes/cart.routes'
 import { httpMetricsMiddleware, metricsHandler } from './observability/metrics'
 
 export function createApp() {
@@ -27,6 +28,7 @@ export function createApp() {
   app.get('/metrics', metricsHandler)
 
   app.use('/orders', ordersRouter)
+  app.use('/cart', cartRouter)
 
   app.use((_req, res) => res.status(404).json({ error: 'route not found' }))
 

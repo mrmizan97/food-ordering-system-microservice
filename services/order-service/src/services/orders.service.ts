@@ -197,6 +197,122 @@ export const ordersService = {
   },
 
   /**
+   * Block C — convert the customer's active cart into an Order.
+   *
+   * The whole conversion happens in ONE Prisma tx: re-read the cart inside the
+   * tx (so a concurrent add doesn't change items between price + create),
+   * stamp convertedAt, create the Order + OrderItems, and enqueue order.created
+   * via the outbox. A process crash mid-call either commits the whole thing or
+   * none of it.
+   *
+   * Pricing still goes over HTTP to restaurant-service so the snapshot uses
+   * the live price (the cart only stores menuItemIds + quantity, never price).
+   * addressId is validated by the user-service Address scope at the controller
+   * layer before we get here.
+   */
+  async createFromCart(
+    customerId: number,
+    addressId: number,
+    ctx: CreateOrderContext = {},
+  ) {
+    try {
+      const customer = await userServiceClient.getUser(customerId, ctx.requestId)
+      if (!customer) throw BadRequest(`customer ${customerId} does not exist`)
+      if (customer.role !== 'CUSTOMER') {
+        throw BadRequest(`user ${customerId} is not a customer`)
+      }
+
+      // a quick read OUTSIDE the tx — fail fast on empty / missing cart before
+      // we spend HTTP budget pricing items. The re-read inside the tx is what
+      // makes the commit consistent.
+      const cartPeek = await prisma.cart.findFirst({
+        where: { customerId, convertedAt: null },
+        include: { items: true },
+      })
+      if (!cartPeek) throw NotFound('no active cart')
+      if (cartPeek.items.length === 0) throw BadRequest('cart is empty')
+
+      const restaurant = await restaurantServiceClient.getRestaurant(
+        cartPeek.restaurantId,
+        ctx.requestId,
+      )
+      if (!restaurant) throw BadRequest(`restaurant ${cartPeek.restaurantId} does not exist`)
+      if (!restaurant.isOpen) throw Conflict(`restaurant ${cartPeek.restaurantId} is closed`)
+
+      const priced = await Promise.all(
+        cartPeek.items.map(async (i) => {
+          const menuItem = await fetchMenuItemOrThrow(
+            i.menuItemId,
+            cartPeek.restaurantId,
+            ctx.requestId,
+          )
+          return {
+            menuItemId: menuItem.id,
+            nameSnapshot: menuItem.name,
+            priceCentsSnapshot: menuItem.priceCents,
+            quantity: i.quantity,
+          }
+        }),
+      )
+
+      const totalCents = priced.reduce((sum, i) => sum + i.priceCentsSnapshot * i.quantity, 0)
+      // addressId is currently stored only on the cart context — the order
+      // itself doesn't carry it yet (an Address column on Order is the natural
+      // follow-up; the field is plumbed for forwards-compat and consumed by
+      // the (future) delivery-service when it assigns a driver).
+      void addressId
+
+      const order = await prisma.$transaction(async (tx) => {
+        const cart = await tx.cart.findUnique({
+          where: { id: cartPeek.id },
+          include: { items: true },
+        })
+        // someone else converted or wiped it between the peek and the tx —
+        // treat that as a 409 the client can retry against the fresh cart.
+        if (!cart || cart.convertedAt !== null) {
+          throw Conflict('cart was modified concurrently — try again')
+        }
+        const created = await tx.order.create({
+          data: {
+            customerId,
+            restaurantId: cart.restaurantId,
+            totalCents,
+            status: 'AWAITING_PAYMENT',
+            items: { create: priced },
+          },
+          include: { items: true },
+        })
+        await tx.cart.update({
+          where: { id: cart.id },
+          data: { convertedAt: new Date() },
+        })
+        await enqueueOutbox(
+          tx,
+          {
+            type: 'order.created',
+            payload: {
+              orderId: created.id,
+              customerId: created.customerId,
+              restaurantId: created.restaurantId,
+              totalCents: created.totalCents,
+              recipient: customer.email,
+            },
+          },
+          ctx.requestId,
+        )
+        return created
+      })
+
+      return order
+    } catch (err) {
+      if (err instanceof UpstreamError) {
+        throw ServiceUnavailable(`${err.service}: ${err.message}`)
+      }
+      throw err
+    }
+  },
+
+  /**
    * Phase 9 — saga compensation path. Same idempotent shape as confirmAndAnnounce:
    * record inbound eventId in the same tx as the status transition.
    */

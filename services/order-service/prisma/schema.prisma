@@ -53,6 +53,45 @@ enum OrderStatus {
   CANCELLED
 }
 
+// Block C — server-side cart. One ACTIVE cart per (customerId), enforced by a
+// partial unique index on (customerId) WHERE convertedAt IS NULL — a customer
+// can never have two open carts but their history of converted carts stays
+// queryable. A converted cart is immutable; on checkout we set convertedAt
+// to the moment we built the order, then create a fresh cart on the next add.
+//
+// restaurantId is non-nullable because the foodpanda invariant is "one cart
+// holds items from ONE restaurant" — switching restaurants clears the cart
+// (controller asks the customer to confirm via ?force=true).
+model Cart {
+  id           Int        @id @default(autoincrement())
+  customerId   Int        // -> user-service User.id (cross-service ref)
+  restaurantId Int        // -> restaurant-service Restaurant.id
+  items        CartItem[]
+  // Stamped when checkout converts this cart into an order. Null means the
+  // cart is the customer's active one. Indexed for the active-cart lookup.
+  convertedAt  DateTime?
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+
+  @@index([customerId, convertedAt])
+}
+
+model CartItem {
+  id         Int      @id @default(autoincrement())
+  cartId     Int
+  cart       Cart     @relation(fields: [cartId], references: [id], onDelete: Cascade)
+  menuItemId Int      // -> restaurant-service MenuItem.id
+  quantity   Int
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  // one row per menuItem in a cart; bumping quantity is an UPSERT not a
+  // second insert. Cleaner UX and avoids duplicate rows that the conversion
+  // step would have to fold.
+  @@unique([cartId, menuItemId])
+  @@index([cartId])
+}
+
 // Block G — customer ratings. The order knows everyone (customer, restaurant,
 // driver) so the rating lives here rather than in either of the other services.
 // One rating per order (the @unique on orderId enforces this at the DB layer);

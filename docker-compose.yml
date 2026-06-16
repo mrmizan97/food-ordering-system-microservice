@@ -68,8 +68,13 @@ services:
       NODE_ENV: production
       DATABASE_URL: postgresql://postgres:postgres@postgres:5432/foodrush_restaurants?schema=public
       SERVICE_NAME: restaurant-service
+      # Block G — order.rated consumer recomputes Restaurant.rating; if the
+      # broker is down, HTTP keeps serving and the aggregate just freezes.
+      RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672
     depends_on:
       postgres:
+        condition: service_healthy
+      rabbitmq:
         condition: service_healthy
     restart: unless-stopped
 

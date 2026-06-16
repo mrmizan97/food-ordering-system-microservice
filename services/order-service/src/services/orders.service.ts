@@ -16,6 +16,7 @@ import { BadRequest, Conflict, NotFound, ServiceUnavailable } from '../utils/htt
 import { canTransition } from './order-status'
 import type { CreateOrderInput } from '../schemas/orders.schema'
 import { enqueueOutbox } from '../events/outbox'
+import { liveBus } from '../events/live-bus'
 
 interface CreateOrderContext {
   requestId?: string
@@ -136,11 +137,14 @@ export const ordersService = {
     if (!canTransition(current.status, next)) {
       throw Conflict(`cannot transition order from ${current.status} to ${next}`)
     }
-    return prisma.order.update({
+    const updated = await prisma.order.update({
       where: { id },
       data: { status: next },
       include: { items: true },
     })
+    // Block F — push to any live tracker watching this order.
+    liveBus.publishStatus({ orderId: id, status: next, at: new Date().toISOString() })
+    return updated
   },
 
   /**
@@ -155,7 +159,7 @@ export const ordersService = {
     inboundEventId?: string,
     requestId?: string,
   ) {
-    return prisma.$transaction(async (tx) => {
+    const result = await prisma.$transaction(async (tx) => {
       // Phase 9 — idempotent consumer ledger: record the inbound eventId BEFORE
       // the side effect. A duplicate redelivery hits the PK and we treat that
       // as "already processed" and bail.
@@ -194,6 +198,11 @@ export const ordersService = {
       )
       return updated
     })
+    if (result) {
+      // Block F — emit AFTER the tx commits so subscribers only see committed state.
+      liveBus.publishStatus({ orderId: id, status: 'CONFIRMED', at: new Date().toISOString() })
+    }
+    return result
   },
 
   /**
@@ -322,7 +331,7 @@ export const ordersService = {
     inboundEventType: string,
     inboundEventId?: string,
   ) {
-    return prisma.$transaction(async (tx) => {
+    const result = await prisma.$transaction(async (tx) => {
       if (inboundEventId) {
         try {
           await tx.processedEvent.create({
@@ -344,6 +353,10 @@ export const ordersService = {
         include: { items: true },
       })
     })
+    if (result) {
+      liveBus.publishStatus({ orderId: id, status: next, at: new Date().toISOString() })
+    }
+    return result
   },
 
   /**
@@ -351,7 +364,7 @@ export const ordersService = {
    * record inbound eventId in the same tx as the status transition.
    */
   async cancelFromPaymentFailure(id: number, inboundEventId?: string) {
-    return prisma.$transaction(async (tx) => {
+    const result = await prisma.$transaction(async (tx) => {
       if (inboundEventId) {
         try {
           await tx.processedEvent.create({
@@ -373,5 +386,9 @@ export const ordersService = {
         include: { items: true },
       })
     })
+    if (result) {
+      liveBus.publishStatus({ orderId: id, status: 'CANCELLED', at: new Date().toISOString() })
+    }
+    return result
   },
 }

@@ -10,12 +10,18 @@ import { close as closeEvents, connect as connectEvents } from './events/connect
 import { startConsumer } from './events/consumer'
 import { handleDeliveryEvent, handlePaymentEvent } from './events/handlers'
 import { startOutboxRelay, stopOutboxRelay } from './events/relay'
+import { attachLiveServer } from './ws/live-server'
 import { log } from './observability/logger'
 
 const app = createApp()
 const server = app.listen(env.PORT, () => {
   log().info({ port: env.PORT }, 'order-service listening')
 })
+
+// Block F — attach the WebSocket live-tracking server to the same http.Server
+// so the upgrade flow shares port 4003 with the HTTP API. Path is
+// /orders/:id/live; the gateway proxies the upgrade so customers hit :4000.
+attachLiveServer(server)
 
 // Phase 3 + 4 — connect to RabbitMQ + start the saga consumer.
 // Non-fatal: if the broker is down the HTTP API still works (orders sit in

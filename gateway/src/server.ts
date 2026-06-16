@@ -1,3 +1,8 @@
+// Phase 17c — load OTel tracing FIRST. The gateway is the FIRST hop in every
+// trace; its http auto-instrumentation also injects `traceparent` on the
+// outbound proxy request to the upstream service, which is what makes the
+// trace continue end-to-end into order/user/restaurant/etc.
+import './observability/tracing'
 // graceful shutdown — same lifecycle contract as every other service in the stack
 import { createApp } from './app'
 import { loadRoutes } from './routes'

@@ -1,6 +1,7 @@
 // Phase 17 — structured logging. Same shape as the services' logger.
 import pino from 'pino'
 import { AsyncLocalStorage } from 'node:async_hooks'
+import { trace, context } from '@opentelemetry/api'
 
 interface LogContext {
   requestId?: string
@@ -17,9 +18,18 @@ const base = pino({
   formatters: { level: (label) => ({ level: label }) },
 })
 
+/** Phase 17c — augments the request-id store with the live OpenTelemetry
+ *  traceId/spanId so every log line is deep-linkable in Grafana. */
 export function log() {
-  const ctx = als.getStore()
-  return ctx ? base.child(ctx) : base
+  const stored = als.getStore() ?? {}
+  const span = trace.getSpan(context.active())
+  const spanCtx = span?.spanContext()
+  const traceCtx =
+    spanCtx && spanCtx.traceId !== '00000000000000000000000000000000'
+      ? { traceId: spanCtx.traceId, spanId: spanCtx.spanId }
+      : {}
+  const merged = { ...stored, ...traceCtx }
+  return Object.keys(merged).length > 0 ? base.child(merged) : base
 }
 
 export function runWith<T>(ctx: LogContext, fn: () => T): T {

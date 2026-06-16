@@ -33,3 +33,10 @@ ordersRouter.post(
   asyncHandler(ratingsController.create),
 )
 ordersRouter.get('/:id/rating', asyncHandler(ratingsController.getByOrderId))
+
+// Block H — kitchen-display convenience endpoints for the restaurant owner.
+// Same authz + state-machine guarantees as PATCH /:id/status; the dedicated
+// routes just save the owner from composing the body and make the API
+// self-documenting in Postman.
+ordersRouter.post('/:id/ack', asyncHandler(ordersController.ackByOwner))
+ordersRouter.post('/:id/ready', asyncHandler(ordersController.readyForPickupByOwner))

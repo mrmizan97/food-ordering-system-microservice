@@ -33,6 +33,18 @@ const VALID_STATUSES: ReadonlyArray<OrderStatus> = [
 // bounded by the state machine).
 const OWNER_ALLOWED_NEXT: ReadonlySet<OrderStatus> = new Set(['PREPARING', 'READY_FOR_PICKUP'])
 
+// Block H — shared ownership check for the kitchen-display POSTs (/ack, /ready).
+// Resolves the order, then re-uses the same gate as PATCH /:id/status: ADMIN
+// or the restaurant's actual owner only.
+async function assertOwnerOrAdminOnOrder(req: Request, orderId: number) {
+  const c = caller(req)
+  if (c.role === 'ADMIN') return
+  if (c.role !== 'RESTAURANT_OWNER') throw Forbidden('restaurant owners only')
+  const order = await ordersService.getById(orderId)
+  const remote = await restaurantServiceClient.getRestaurant(order.restaurantId, req.id)
+  if (!remote || remote.ownerId !== c.id) throw Forbidden('not your restaurant')
+}
+
 function parseOptionalIntQuery(value: unknown, field: string): number | undefined {
   if (value === undefined) return undefined
   if (typeof value !== 'string') throw BadRequest(`${field} must be a single value`)
@@ -95,6 +107,22 @@ export const ordersController = {
     const remote = await restaurantServiceClient.getRestaurant(order.restaurantId, req.id)
     if (remote && remote.ownerId === c.id) return res.json(order)
     throw Forbidden('not your order')
+  },
+
+  // Block H — kitchen-display sugar endpoints. POST /orders/:id/ack and
+  // /:id/ready let the owner advance the order with one tap instead of
+  // composing the generic PATCH /:id/status body. ADMIN works too — same
+  // ownership gate as the generic path.
+  async ackByOwner(req: Request, res: Response) {
+    await assertOwnerOrAdminOnOrder(req, parseId(req.params.id))
+    const updated = await ordersService.updateStatus(parseId(req.params.id), 'PREPARING')
+    res.json(updated)
+  },
+
+  async readyForPickupByOwner(req: Request, res: Response) {
+    await assertOwnerOrAdminOnOrder(req, parseId(req.params.id))
+    const updated = await ordersService.updateStatus(parseId(req.params.id), 'READY_FOR_PICKUP')
+    res.json(updated)
   },
 
   async updateStatus(req: Request, res: Response) {

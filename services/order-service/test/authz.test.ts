@@ -379,3 +379,98 @@ describe('PATCH /orders/:id/status — per-role transition rules', () => {
     expect(res.status).toBe(403)
   })
 })
+
+// Block H — kitchen-display sugar endpoints. Same authz semantics as the generic
+// PATCH /:id/status above; these tests exercise the new dedicated routes
+// (POST /:id/ack, POST /:id/ready) end-to-end through the controller helper.
+describe('POST /orders/:id/ack (block H)', () => {
+  it('owner of the order\'s restaurant: 200 + transitions to PREPARING', async () => {
+    mocked.order.findUnique
+      .mockResolvedValueOnce({ ...persistedOrder, status: 'CONFIRMED' })
+      .mockResolvedValueOnce({ ...persistedOrder, status: 'CONFIRMED' })
+    mockedRestaurant.getRestaurant.mockResolvedValueOnce(sampleRestaurant)
+    mocked.order.update.mockResolvedValueOnce({ ...persistedOrder, status: 'PREPARING' })
+    const res = await authed(
+      request(app).post('/orders/50/ack'),
+      OWNER_ID,
+      'RESTAURANT_OWNER',
+    )
+    expect(res.status).toBe(200)
+    expect(mocked.order.update).toHaveBeenCalledWith(
+      expect.objectContaining({ data: { status: 'PREPARING' } }),
+    )
+  })
+
+  it('admin: 200 (ownership check is skipped for ADMIN)', async () => {
+    mocked.order.findUnique
+      .mockResolvedValueOnce({ ...persistedOrder, status: 'CONFIRMED' })
+      .mockResolvedValueOnce({ ...persistedOrder, status: 'CONFIRMED' })
+    mocked.order.update.mockResolvedValueOnce({ ...persistedOrder, status: 'PREPARING' })
+    const res = await authed(request(app).post('/orders/50/ack'), 1, 'ADMIN')
+    expect(res.status).toBe(200)
+  })
+
+  it('different restaurant\'s owner: 403', async () => {
+    mocked.order.findUnique.mockResolvedValueOnce(persistedOrder)
+    mockedRestaurant.getRestaurant.mockResolvedValueOnce({ ...sampleRestaurant, ownerId: 999 })
+    const res = await authed(
+      request(app).post('/orders/50/ack'),
+      OWNER_ID,
+      'RESTAURANT_OWNER',
+    )
+    expect(res.status).toBe(403)
+    expect(mocked.order.update).not.toHaveBeenCalled()
+  })
+
+  it('CUSTOMER role: 403', async () => {
+    const res = await authed(request(app).post('/orders/50/ack'), CUSTOMER_ID, 'CUSTOMER')
+    expect(res.status).toBe(403)
+    expect(mocked.order.update).not.toHaveBeenCalled()
+  })
+
+  it('state machine still rejects illegal source state (e.g. ack on PENDING)', async () => {
+    mocked.order.findUnique
+      .mockResolvedValueOnce({ ...persistedOrder, status: 'PENDING' })
+      .mockResolvedValueOnce({ ...persistedOrder, status: 'PENDING' })
+    mockedRestaurant.getRestaurant.mockResolvedValueOnce(sampleRestaurant)
+    const res = await authed(
+      request(app).post('/orders/50/ack'),
+      OWNER_ID,
+      'RESTAURANT_OWNER',
+    )
+    expect(res.status).toBe(409)
+    expect(mocked.order.update).not.toHaveBeenCalled()
+  })
+})
+
+describe('POST /orders/:id/ready (block H)', () => {
+  it('owner of the order\'s restaurant: 200 + transitions to READY_FOR_PICKUP', async () => {
+    mocked.order.findUnique
+      .mockResolvedValueOnce({ ...persistedOrder, status: 'PREPARING' })
+      .mockResolvedValueOnce({ ...persistedOrder, status: 'PREPARING' })
+    mockedRestaurant.getRestaurant.mockResolvedValueOnce(sampleRestaurant)
+    mocked.order.update.mockResolvedValueOnce({ ...persistedOrder, status: 'READY_FOR_PICKUP' })
+    const res = await authed(
+      request(app).post('/orders/50/ready'),
+      OWNER_ID,
+      'RESTAURANT_OWNER',
+    )
+    expect(res.status).toBe(200)
+    expect(mocked.order.update).toHaveBeenCalledWith(
+      expect.objectContaining({ data: { status: 'READY_FOR_PICKUP' } }),
+    )
+  })
+
+  it('rejects /ready when the order is still CONFIRMED (must go via /ack first)', async () => {
+    mocked.order.findUnique
+      .mockResolvedValueOnce({ ...persistedOrder, status: 'CONFIRMED' })
+      .mockResolvedValueOnce({ ...persistedOrder, status: 'CONFIRMED' })
+    mockedRestaurant.getRestaurant.mockResolvedValueOnce(sampleRestaurant)
+    const res = await authed(
+      request(app).post('/orders/50/ready'),
+      OWNER_ID,
+      'RESTAURANT_OWNER',
+    )
+    expect(res.status).toBe(409)
+  })
+})

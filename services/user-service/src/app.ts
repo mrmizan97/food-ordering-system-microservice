@@ -5,12 +5,14 @@ import { errorHandler } from './middlewares/error-handler'
 import { prisma } from './config/db'
 import { usersRouter } from './routes/users.routes'
 import { authRouter } from './routes/auth.routes'
+import { httpMetricsMiddleware, metricsHandler } from './observability/metrics'
 
 export function createApp() {
   const app = express()
 
   app.use(express.json())
   app.use(correlationId)
+  app.use(httpMetricsMiddleware)
 
   app.get('/health', async (_req, res) => {
     try {
@@ -20,6 +22,8 @@ export function createApp() {
       res.status(503).json({ status: 'degraded', service: 'user-service', db: 'down' })
     }
   })
+
+  app.get('/metrics', metricsHandler)
 
   app.use('/auth', authRouter)
   app.use('/users', usersRouter)

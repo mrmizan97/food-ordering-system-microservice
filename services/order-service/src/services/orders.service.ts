@@ -184,7 +184,11 @@ export const ordersService = {
         tx,
         {
           type: 'order.confirmed',
-          payload: { orderId: updated.id, restaurantId: updated.restaurantId },
+          payload: {
+            orderId: updated.id,
+            restaurantId: updated.restaurantId,
+            customerId: updated.customerId,
+          },
         },
         requestId,
       )

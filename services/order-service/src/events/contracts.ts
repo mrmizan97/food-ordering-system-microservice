@@ -31,9 +31,11 @@ export type PaymentFailed = {
 
 // Phase 4 — published by order-service AFTER the saga moves the order to CONFIRMED.
 // The notification-service uses it to tell the restaurant "start cooking" (per §5).
+// Block I — also carries customerId so notification-service can scope the resulting
+// row to the right customer (the order's customer sees "your order is confirmed").
 export type OrderConfirmed = {
   type: 'order.confirmed'
-  payload: { orderId: number; restaurantId: number }
+  payload: { orderId: number; restaurantId: number; customerId: number }
 }
 
 // Block G — published by order-service after a customer submits POST /orders/:id/rate.

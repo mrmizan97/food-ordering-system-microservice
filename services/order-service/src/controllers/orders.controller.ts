@@ -5,7 +5,9 @@
 //                               restaurantId and own that restaurant
 //   GET    /orders/:id        : ADMIN, or the order's customer, or the owner of the order's restaurant
 //   PATCH  /orders/:id/status : customer can only CANCEL (from PENDING/AWAITING_PAYMENT); owner can
-//                               advance PREPARING/OUT_FOR_DELIVERY/DELIVERED; ADMIN any legal move
+//                               advance to PREPARING and READY_FOR_PICKUP (the kitchen's responsibility);
+//                               driver (handled in delivery-service, Block E) moves OUT_FOR_DELIVERY +
+//                               DELIVERED via its own event; ADMIN can apply any legal transition.
 import type { Request, Response } from 'express'
 import type { OrderStatus } from '@prisma/client'
 import { ordersService } from '../services/orders.service'
@@ -19,12 +21,17 @@ const VALID_STATUSES: ReadonlyArray<OrderStatus> = [
   'AWAITING_PAYMENT',
   'CONFIRMED',
   'PREPARING',
+  'READY_FOR_PICKUP',
   'OUT_FOR_DELIVERY',
   'DELIVERED',
   'CANCELLED',
 ]
 
-const OWNER_ALLOWED_NEXT: ReadonlySet<OrderStatus> = new Set(['PREPARING', 'OUT_FOR_DELIVERY', 'DELIVERED'])
+// Block D — owners drive PREPARING and READY_FOR_PICKUP; the driver app
+// (delivery-service, Block E) is the only thing that can flip an order to
+// OUT_FOR_DELIVERY or DELIVERED. ADMIN can override the role gate (still
+// bounded by the state machine).
+const OWNER_ALLOWED_NEXT: ReadonlySet<OrderStatus> = new Set(['PREPARING', 'READY_FOR_PICKUP'])
 
 function parseOptionalIntQuery(value: unknown, field: string): number | undefined {
   if (value === undefined) return undefined
@@ -104,7 +111,7 @@ export const ordersController = {
     } else if (c.role === 'RESTAURANT_OWNER') {
       const remote = await restaurantServiceClient.getRestaurant(order.restaurantId, req.id)
       if (!remote || remote.ownerId !== c.id) throw Forbidden('not your restaurant')
-      if (!OWNER_ALLOWED_NEXT.has(next)) throw Forbidden('owners can only advance to PREPARING/OUT_FOR_DELIVERY/DELIVERED')
+      if (!OWNER_ALLOWED_NEXT.has(next)) throw Forbidden('owners can only advance to PREPARING/READY_FOR_PICKUP')
     } else {
       throw Forbidden('forbidden')
     }

@@ -6,7 +6,8 @@
 //   GET    /orders/:id        : ADMIN, or the order's customer, or the owner of the order's
 //                               restaurant. Anyone else → 403.
 //   PATCH  /orders/:id/status : customer can only CANCEL their own order; owner can advance to
-//                               PREPARING/OUT_FOR_DELIVERY/DELIVERED on their restaurant's orders;
+//                               PREPARING + READY_FOR_PICKUP on their restaurant's orders (Block D
+//                               narrowed this — driver app now owns OUT_FOR_DELIVERY + DELIVERED);
 //                               ADMIN any legal transition.
 
 import request from 'supertest'
@@ -306,7 +307,7 @@ describe('PATCH /orders/:id/status — per-role transition rules', () => {
     expect(res.status).toBe(200)
   })
 
-  it('restaurant owner cannot drive AWAITING_PAYMENT (only PREPARING/OUT/DELIVERED) → 403', async () => {
+  it('restaurant owner cannot drive AWAITING_PAYMENT (only PREPARING/READY_FOR_PICKUP) → 403', async () => {
     mocked.order.findUnique.mockResolvedValueOnce(persistedOrder)
     mockedRestaurant.getRestaurant.mockResolvedValueOnce(sampleRestaurant)
     const res = await authed(
@@ -316,6 +317,45 @@ describe('PATCH /orders/:id/status — per-role transition rules', () => {
     )
     expect(res.status).toBe(403)
     expect(mocked.order.update).not.toHaveBeenCalled()
+  })
+
+  // Block D — owner no longer reaches the delivery states; the driver app does.
+  it('restaurant owner cannot drive OUT_FOR_DELIVERY (driver-only territory) → 403', async () => {
+    mocked.order.findUnique.mockResolvedValueOnce(persistedOrder)
+    mockedRestaurant.getRestaurant.mockResolvedValueOnce(sampleRestaurant)
+    const res = await authed(
+      request(app).patch('/orders/50/status').send({ status: 'OUT_FOR_DELIVERY' }),
+      OWNER_ID,
+      'RESTAURANT_OWNER',
+    )
+    expect(res.status).toBe(403)
+    expect(mocked.order.update).not.toHaveBeenCalled()
+  })
+
+  it('restaurant owner cannot drive DELIVERED (driver-only territory) → 403', async () => {
+    mocked.order.findUnique.mockResolvedValueOnce(persistedOrder)
+    mockedRestaurant.getRestaurant.mockResolvedValueOnce(sampleRestaurant)
+    const res = await authed(
+      request(app).patch('/orders/50/status').send({ status: 'DELIVERED' }),
+      OWNER_ID,
+      'RESTAURANT_OWNER',
+    )
+    expect(res.status).toBe(403)
+    expect(mocked.order.update).not.toHaveBeenCalled()
+  })
+
+  it('restaurant owner can advance to READY_FOR_PICKUP on their restaurant\'s order', async () => {
+    mocked.order.findUnique
+      .mockResolvedValueOnce({ ...persistedOrder, status: 'PREPARING' })
+      .mockResolvedValueOnce({ ...persistedOrder, status: 'PREPARING' })
+    mockedRestaurant.getRestaurant.mockResolvedValueOnce(sampleRestaurant)
+    mocked.order.update.mockResolvedValueOnce({ ...persistedOrder, status: 'READY_FOR_PICKUP' })
+    const res = await authed(
+      request(app).patch('/orders/50/status').send({ status: 'READY_FOR_PICKUP' }),
+      OWNER_ID,
+      'RESTAURANT_OWNER',
+    )
+    expect(res.status).toBe(200)
   })
 
   it('restaurant owner of a different restaurant → 403', async () => {

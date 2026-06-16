@@ -4,5 +4,6 @@
   "/restaurants": "http://restaurant-service:4002",
   "/menu-items": "http://restaurant-service:4002",
   "/orders": "http://order-service:4003",
+  "/cart": "http://order-service:4003",
   "/notifications": "http://notification-service:4005"
 }

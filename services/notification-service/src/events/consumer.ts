@@ -5,6 +5,7 @@ import type { ConsumeMessage } from 'amqplib'
 import { EXCHANGE, type DomainEvent } from './contracts'
 import { getChannel } from './connection'
 import { als, log } from '../observability/logger'
+import { eventProcessingDuration } from '../observability/metrics'
 
 export interface ConsumeContext {
   /** Phase 9 — stable event identity from the publisher's outbox (AMQP messageId). */
@@ -36,15 +37,18 @@ export async function startConsumer(opts: StartOptions): Promise<void> {
     const requestId = readRequestId(msg)
     const eventId = msg.properties.messageId || undefined
     const start = Date.now()
+    const endTimer = eventProcessingDuration.startTimer({ event: type })
     await als.run({ requestId }, async () => {
       try {
         const payload = JSON.parse(msg.content.toString())
         log().info({ event: type, eventId }, 'consume')
         await opts.handler({ type, payload } as DomainEvent, { eventId, requestId })
         log().info({ event: type, durationMs: Date.now() - start }, 'handled')
+        endTimer({ outcome: 'success' })
         channel.ack(msg)
       } catch (err) {
         log().error({ event: type, err: (err as Error).message }, 'handler failed')
+        endTimer({ outcome: 'failure' })
         channel.nack(msg, false, false)
       }
     })

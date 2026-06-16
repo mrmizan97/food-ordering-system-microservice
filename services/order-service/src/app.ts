@@ -4,12 +4,15 @@ import { correlationId } from './middlewares/correlation-id'
 import { errorHandler } from './middlewares/error-handler'
 import { prisma } from './config/db'
 import { ordersRouter } from './routes/orders.routes'
+import { httpMetricsMiddleware, metricsHandler } from './observability/metrics'
 
 export function createApp() {
   const app = express()
 
   app.use(express.json())
   app.use(correlationId)
+  // Phase 17b — record RED metrics for every request EXCEPT /metrics itself.
+  app.use(httpMetricsMiddleware)
 
   app.get('/health', async (_req, res) => {
     try {
@@ -19,6 +22,9 @@ export function createApp() {
       res.status(503).json({ status: 'degraded', service: 'order-service', db: 'down' })
     }
   })
+
+  // Phase 17b — Prometheus scrape endpoint.
+  app.get('/metrics', metricsHandler)
 
   app.use('/orders', ordersRouter)
 

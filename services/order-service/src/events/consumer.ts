@@ -11,6 +11,7 @@ import type { ConsumeMessage } from 'amqplib'
 import { EXCHANGE, type DomainEvent } from './contracts'
 import { getChannel } from './connection'
 import { als, log } from '../observability/logger'
+import { eventProcessingDuration } from '../observability/metrics'
 
 export interface ConsumeContext {
   /** Phase 9 — stable event identity carried by the publisher's outbox relay
@@ -44,17 +45,20 @@ export async function startConsumer(opts: StartOptions): Promise<void> {
     const requestId = readRequestId(msg)
     const eventId = msg.properties.messageId || undefined
     const start = Date.now()
-    // run the handler inside an AsyncLocalStorage frame so every log line +
-    // every nested span the handler emits carries the inbound correlation id.
+    // record handler duration on EVERY outcome — without this, a saga that
+    // silently fails would be invisible to the RED dashboard.
+    const endTimer = eventProcessingDuration.startTimer({ event: type })
     await als.run({ requestId }, async () => {
       try {
         const payload = JSON.parse(msg.content.toString())
         log().info({ event: type, eventId }, 'consume')
         await opts.handler({ type, payload } as DomainEvent, { eventId, requestId })
         log().info({ event: type, durationMs: Date.now() - start }, 'handled')
+        endTimer({ outcome: 'success' })
         channel.ack(msg)
       } catch (err) {
         log().error({ event: type, err: (err as Error).message }, 'handler failed')
+        endTimer({ outcome: 'failure' })
         channel.nack(msg, false, false)
       }
     })

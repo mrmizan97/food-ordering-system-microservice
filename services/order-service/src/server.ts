@@ -1,3 +1,7 @@
+// Phase 17c — load OTel tracing FIRST so auto-instrumentations patch http /
+// express / amqplib / @prisma/client at module load time. Putting any other
+// import above this line silently disables those spans.
+import './observability/tracing'
 // graceful shutdown — required for clean container lifecycle (Phase 6) and zero-downtime deploys
 import { createApp } from './app'
 import { env } from './config/env'

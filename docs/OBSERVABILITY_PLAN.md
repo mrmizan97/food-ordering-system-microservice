@@ -1,6 +1,6 @@
 # Observability + Code De-dup — Implementation Plan
 
-> Status: **draft for review, not implemented**. Recommends doing A + D together as the next focused session, with B / C / E as separate sessions later.
+> Status: **A + B + C all landed** as Phases 17a / 17b / 17c respectively. D and E remain — D (`packages/shared` de-dup) is the next natural cleanup pass; E (DLQ / reliability hardening) folds into the queued Phase 20.
 
 This document plans the "production-grade logging" question raised after [docs/ARCHITECTURE.md §9 Phase 5](ARCHITECTURE.md#9-build-roadmap) — *"central logs = `docker compose logs -f`, promotable to Loki/ELK"*. It picks the **promotable** road and writes down concretely how.
 
@@ -243,11 +243,12 @@ Each service's `package.json` adds `"@foodrush/shared": "workspace:*"`. Each ser
 - Grafana dashboard JSON checked in under `infra/grafana/provisioning/dashboards/`.
 - Standard RED metrics for HTTP, plus message-throughput / queue-depth for the broker.
 
-### Scope C — OpenTelemetry distributed tracing
-- `@opentelemetry/sdk-node` + auto-instrumentations for express, http, prisma, amqplib in each service.
-- Tempo container alongside Loki (same Grafana Labs stack — pairs naturally).
-- Tracing context propagated via W3C `traceparent` header (gateway already mints `x-request-id`; OTel uses `traceparent` — they coexist).
-- Flame graph in Grafana showing each span across services.
+### Scope C — OpenTelemetry distributed tracing ✅ (landed as Phase 17c)
+- `@opentelemetry/sdk-node` + auto-instrumentations for express, http, prisma, amqplib in each service + gateway. Bootstrap lives in `src/observability/tracing.ts` per service and is `import`-ed at the top of `server.ts` BEFORE anything else, so the require-time monkey-patches actually apply.
+- `foodrush-tempo` container alongside Loki, accepting OTLP/HTTP on `:4318` and OTLP/gRPC on `:4317`. Single-binary mode, 24h retention on a local volume — see `infra/tempo/tempo.yml`.
+- Tracing context propagated via W3C `traceparent` (gateway still mints `x-request-id` for the human-readable log filter; the two coexist on every record). The amqplib auto-instrumentation puts `traceparent` on the AMQP message headers on publish and pulls it back into the active context on consume — that's what makes the saga (`order → broker → payment`) show up as one continuous trace and not two.
+- Flame graph in Grafana via the Tempo datasource ([infra/grafana/.../tempo.yml](../infra/grafana/provisioning/datasources/tempo.yml)). Pre-provisioned dashboard `Foodrush — Distributed Traces` ([infra/grafana/.../traces.json](../infra/grafana/provisioning/dashboards/traces.json)) lists recent traces with a "slow (>200ms)" filter. Log lines deep-link to Tempo via a Loki `derivedField` regex that matches the `traceId` Pino emits; Tempo spans deep-link back to Loki via the `tracesToLogsV2` config keyed on the `traceId` label that Promtail already lifts (Phase 17a + 17c finally talk to each other).
+- Pino logger augmented in `observability/logger.ts` of every service: every `log()` call peeks at the live OpenTelemetry span via `trace.getSpan(context.active())` and stamps `traceId`/`spanId` onto the JSON record — no caller plumbing needed, and it works inside the AMQP consumer because amqplib instrumentation re-seeds the active context from the `traceparent` header.
 
 ### Scope E — Reliability hardening ("millions of users")
 - **Dead-letter queue** in RabbitMQ. Today consumers nack-no-requeue on failure, which silently drops poison messages. ([consumer.ts line](../services/order-service/src/events/consumer.ts) already calls this out.)

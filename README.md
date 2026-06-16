@@ -19,15 +19,17 @@ Each service has its **own database** — services never share tables, only talk
 
 ## Where the project is
 
-**Phases 0–7 complete** (raw service → cross-service sync → resilience → events → saga → gateway → docker → edge auth + `/users/me`). The current focus is the **engineering-skill follow-ons**:
+**Phases 0–9 complete** (raw service → cross-service sync → resilience → events → saga → gateway → docker → edge auth → RBAC/rate-limit → outbox + idempotency). The active engineering-skill roadmap is now **all green**:
 
 | Phase | Theme | Status |
 |---|---|---|
-| **8** | Authorization (RBAC + ownership + gateway rate-limit) | in progress |
-| **9** | Outbox + idempotent consumers + idempotency keys (the patterns, not real Stripe) | planned |
-| **17** | Observability: OpenTelemetry → Jaeger; Loki + Promtail; Prometheus + Grafana | planned |
+| **8** | Authorization (RBAC + ownership + gateway rate-limit) | ✅ done |
+| **9** | Outbox + idempotent consumers + idempotency keys (the patterns, not real Stripe) | ✅ done |
+| **17a** | Observability — structured logs (Loki + Promtail + Grafana) | ✅ done |
+| **17b** | Observability — metrics (Prometheus + RED dashboard) | ✅ done |
+| **17c** | Observability — distributed traces (OpenTelemetry + Tempo) | ✅ done |
 
-These three were picked because each teaches a pattern that doesn't depend on the food-ordering domain — they transfer to any backend system. The full target-architecture plan for a "Foodpanda-like" marketplace is in [docs/ARCHITECTURE.md §9b](docs/ARCHITECTURE.md). The skill-only ordering and trade-offs are in §9b.8.
+These were picked because each teaches a pattern that doesn't depend on the food-ordering domain — they transfer to any backend system. With observability complete, the unblocked next sessions are queued items: **12** delivery-service, **13** search-service (CQRS), **19** live tracking, **20** audit + secrets + backups. The full target-architecture plan for a "Foodpanda-like" marketplace is in [docs/ARCHITECTURE.md §9b](docs/ARCHITECTURE.md). The skill-only ordering and trade-offs are in §9b.8.
 
 ## Run a service (manual, local Postgres)
 
@@ -67,6 +69,11 @@ What boots:
 | `foodrush-order-service`    | —         | compose-network only; orchestrator — calls user + restaurant over HTTP at create time |
 | `foodrush-payment-service`  | —         | compose-network only; consumes `order.created`, publishes payment events |
 | `foodrush-notification-service` | —     | compose-network only; consumes all events into notification rows |
+| `foodrush-loki`             | 3100      | Phase 17a — log store (scraped from container stdout by `foodrush-promtail`) |
+| `foodrush-promtail`         | —         | Phase 17a — docker-socket SD; ships JSON Pino logs to Loki |
+| `foodrush-prometheus`       | 9090      | Phase 17b — scrapes `/metrics` on every service every 5s (15d retention)     |
+| `foodrush-tempo`            | 3200 / 4317 / 4318 | Phase 17c — OTLP trace ingest (HTTP :4318, gRPC :4317) + Tempo HTTP API :3200 |
+| `foodrush-grafana`          | 3000      | Phase 17a/b/c — Loki + Prometheus + Tempo all pre-provisioned (anonymous admin) |
 
 Services publish **no host ports** since Phase 7 — clients can only enter through the gateway on `:4000`, which is what lets downstream services trust the gateway-minted identity headers.
 

@@ -390,6 +390,65 @@ Deferred (revisit only if this becomes more than a practice project):
 
 Total active scope: **~5–6 weeks** for 8 + 9 + 17 alone; **~3 months** if 12, 13, 19, 20 land after that. The first three are foundational — every queued phase assumes authz, reliable events, and observability exist. After all seven land, the codebase covers every pattern a senior backend engineer is expected to have hands-on experience with. Continuing past that point teaches *more food-ordering features*, not more *engineering*.
 
+### 9b.8a. Product-feature roadmap — Foodpanda-clone MVP (Blocks A–I)
+
+The engineering-skill roadmap above (§9b.8) covers the *patterns* a senior backend engineer is graded on. This section covers the **product features** that make the running system *recognizable* as a Foodpanda clone — what a non-engineer reviewer (recruiter, hiring manager) sees when they walk through the API end-to-end.
+
+The two roadmaps are **parallel tracks, not a sequence**: every block below sits on top of Phases 0–9 + 17a/b/c (already done) and Phase 12 (delivery-service, which Block E *is*).
+
+**Explicit scope cuts:**
+- No frontend — this stays API-only. Postman collection + Grafana screenshots are the deliverable surface.
+- No real payments — the fake `payment-service` is *better* than Stripe here because random failures drive the saga compensation path that's the engineering highlight.
+- No KYC / approval gates for owner or driver onboarding — `RESTAURANT_OWNER` and `DELIVERY_AGENT` self-register via `POST /auth/register` (already supported). Manual approval is out of scope and queued in deferred Phase 11.
+- Live tracking is **WebSocket-based** (proper push, not polling). This is what Phase 19 in §9b.8 was reserved for; Block F lands it as part of the MVP track instead.
+
+| Block | Feature | What it adds | New service? | Effort |
+|---|---|---|---|---|
+| **A** | Customer profile + saved addresses | `Address` model on user-service with `userId → many addresses`; `POST /users/me/addresses`, `GET /users/me/addresses`, `DELETE /users/me/addresses/:id`. Order body now references `addressId` instead of carrying inline address fields. | no | XS (~0.5d) |
+| **B** | Restaurant categories + browse filters | `MenuItemCategory` model on restaurant-service (categories are owned by a restaurant — same `restaurantId`); `GET /restaurants` accepts `?cuisine`, `?openNow`, `?minRating` query params. Filter behaviour validated by unit tests on the controller, not the DB layer. | no | S (~1d) |
+| **C** | Server-side cart | New `Cart` + `CartItem` models on order-service (because cart already knows about menu items and prices via `restaurantId`). `POST /cart/items`, `PATCH /cart/items/:id`, `DELETE /cart/items/:id`, `GET /cart`. `POST /orders` no longer takes an items array — it takes a `cartId` and atomically converts the cart into an Order (cart cleared in the same tx). Carts have a `customerId` + a `restaurantId` (one restaurant per cart — a Foodpanda invariant); switching restaurants clears the cart with a `409` response unless `force=true`. | no | S (~2d) |
+| **D** | Extended order lifecycle | Adds states between CONFIRMED and resolution: `CONFIRMED → PREPARING → READY_FOR_PICKUP → OUT_FOR_DELIVERY → DELIVERED`. Each transition has a single endpoint that requires the correct role (owner can move CONFIRMED→PREPARING→READY_FOR_PICKUP; driver moves the rest). Invalid transitions return 409 with `cannot transition order from X to Y`. Status machine is one unit-tested module so transitions stay declarative. | no | S (~1d) |
+| **E** | **delivery-service** (NEW microservice, the big one) | New 6th domain service on port `4006`, own database `foodrush_delivery`. Models: `Driver` (with `status: OFFLINE \| ONLINE \| ASSIGNED \| PICKING_UP \| DELIVERING`, current `lat`/`lng`), `Assignment` (`orderId`, `driverId`, `state: OFFERED \| ACCEPTED \| DECLINED \| EXPIRED`). Endpoints: `POST /drivers/online` (publishes location), `POST /drivers/offline`, `POST /drivers/location` (heartbeat), `POST /assignments/:id/accept`, `POST /assignments/:id/decline`. Consumes `order.confirmed` → naive nearest-driver query via Haversine distance over online drivers (no PostGIS — Node-side calc with a small online-driver set is fine for the learning project; can swap for `earthdistance` later). Publishes `delivery.assigned`, `delivery.picked_up`, `delivery.delivered`. The order-service saga consumes those and advances state. **This block is where Phase 12 from §9b.8 actually lands.** | **yes** | M (~5d) |
+| **F** | **Live order tracking via WebSocket** | Order-service exposes a `/orders/:id/live` WebSocket. On open, the gateway verifies the JWT (reuses the edge-auth path — no JWT-over-query-string hack), then proxies the upgrade to order-service. Order-service subscribes to a per-order Redis pub/sub topic OR a per-process in-memory `EventEmitter` (TBD — start with in-memory since we're one replica, write down the swap path). Status-change events fan out from the saga handlers via the same emitter the WebSocket reads from. Driver location pings from delivery-service fan out on a sibling topic so the customer sees the dot move. This block is where Phase 19 from §9b.8 actually lands. | no (extends order-service) | M (~3d) |
+| **G** | Ratings | `Rating` model on order-service (the order knows everyone — customer, restaurant, driver — so this is the cheapest home). `POST /orders/:id/rate` accepts `{ restaurantRating, driverRating, comment? }`, only callable by the order's customer, only after `DELIVERED`. Aggregate restaurant + driver ratings exposed via lightweight read endpoints — not denormalized into a read store (that's Phase 13 / search-service when it lands). | no | S (~0.5d) |
+| **H** | Restaurant owner "kitchen display" endpoints | New owner-scoped routes on order-service: `GET /restaurants/:id/orders?status=CONFIRMED` (only the restaurant's own orders, ownership enforced), `POST /orders/:id/ack` (CONFIRMED → PREPARING), `POST /orders/:id/ready` (PREPARING → READY_FOR_PICKUP). No UI — the API is the deliverable; tablet-vendor pretends to be a customer of the API. | no | S (~1d) |
+| **I** | Customer-visible notifications (read API) | notification-service already writes rows for every event (Phase 3+); this block exposes them: `GET /notifications` (unread first), `POST /notifications/:id/read`. No push (FCM/APNs) — the WebSocket from Block F covers the real-time push slot. | no | XS (~0.5d) |
+
+**Block order (with explicit dependencies):**
+
+```
+D (lifecycle) ──► E (delivery) ──► F (websocket)  ──► H (kitchen)
+                       │
+A (addresses) ─────────┤                              C (cart)
+B (categories) ────────┤                              G (ratings)
+                       │                              I (notif read)
+                       └──► (everything else)
+```
+
+- **D first** — every later block references the new states. Implementing them out of order means refactoring the state machine twice.
+- **A + B + G + I in parallel** — small, isolated, independent CRUD additions.
+- **E second-tier** — biggest block, needs D's states. Its own focused session.
+- **C + H + F** — wire the customer journey together once D + E exist.
+
+**Total backend MVP scope: ~14 working days.** Each block is one commit (per service touched), tested before the next block starts. No frontend.
+
+**Validation contract** — when Blocks A–I are all complete, this end-to-end flow works via curl + a WebSocket client:
+
+1. Customer `POST /auth/register` → JWT
+2. `POST /users/me/addresses` → save home address
+3. `GET /restaurants?cuisine=Italian&openNow=true` → filtered list
+4. `GET /restaurants/:id` → menu, grouped by category
+5. `POST /cart/items` → add 3 items
+6. `POST /orders` with `cartId` + `addressId` → order created, saga starts, `Idempotency-Key` honoured
+7. Customer opens WebSocket `/orders/:id/live` → gets a live stream of status events
+8. (Simulated) driver `POST /drivers/online` → Block E assigns them
+9. Driver `POST /assignments/:id/accept` → order goes to OUT_FOR_DELIVERY
+10. Owner `POST /orders/:id/ack` → order goes to PREPARING (out of band — owner doesn't block customer)
+11. Driver `POST /assignments/:id/picked_up` → order → OUT_FOR_DELIVERY
+12. Driver `POST /assignments/:id/delivered` → order → DELIVERED, WebSocket closes
+13. Customer `POST /orders/:id/rate` → restaurant + driver get a rating
+14. Customer `GET /notifications` → sees every transition as a row, can mark read
+
 ### 9b.9. What this **doesn't** address (be honest)
 
 Topics deliberately left for "v2 / when we hit them":

@@ -67,7 +67,8 @@ Not a tutorial clone. Every pattern was added because the previous design *hurt*
 | **restaurant-service** | 4002 | `foodrush_restaurants` | Restaurants, menus, items, prices, availability. The order-service prices items from here at order-time (never trust prices from the client) |
 | **order-service** | 4003 | `foodrush_orders` | Orders, order items, status lifecycle. **The saga orchestrator.** |
 | **payment-service** | 4004 | `foodrush_payments` | Fake charges with random failures — the failure path is what drives saga compensation |
-| **notification-service** | 4005 | `foodrush_notifications` | Pure consumer: every domain event becomes a Notification row |
+| **notification-service** | 4005 | `foodrush_notifications` | Pure consumer: every domain event becomes a Notification row. Exposes `/notifications/me` so the customer can read their feed (Block I) |
+| **delivery-service** | 4006 | `foodrush_delivery` | Drivers + assignments. Consumes `order.confirmed` → picks the nearest ONLINE driver via Haversine; publishes `delivery.assigned`/`picked_up`/`delivered`/`unassigned`. 3-try decline cascade. (Block E) |
 
 **Hard rules** (enforced, not aspirational):
 
@@ -96,8 +97,10 @@ Every phase below corresponds to a real-world problem first, a clean solution se
 | **17a** | **Central logging** — Pino JSON per service, `AsyncLocalStorage` threads `requestId` through sync AND async hops, Promtail → Loki, Grafana queries | A single request can hit 4 services + 2 broker queues — `grep` doesn't scale |
 | **17b** | **Metrics** — `prom-client` `/metrics` per service, **Prometheus** scrape, **RED dashboard** (Rate, Errors, Duration), bounded-cardinality labels (route templates not URLs) | "Is the platform healthy *right now*?" answered at a glance |
 | **17c** | **Distributed traces** — OpenTelemetry auto-instrumentations (http / express / prisma / amqplib) → **Tempo**, `traceparent` flows over both HTTP and AMQP headers | Saga spans across service boundaries — flame graph shows which span was the bottleneck |
+| **Block E** | New **delivery-service** with nearest-driver assignment via **Haversine** on `order.confirmed`; driver lifecycle state machine (`OFFLINE → ONLINE → ASSIGNED → PICKING_UP → DELIVERING`); **3-try decline cascade** that emits `delivery.unassigned` on exhaustion; order-service consumes `delivery.picked_up/.delivered/.unassigned` to drive the order through `OUT_FOR_DELIVERY → DELIVERED` (or `CANCELLED`) | The saga loop closes — an order placed at the gateway now reaches DELIVERED through 5 services and 8 events without manual intervention |
+| **Block F** | **WebSocket** `/orders/:id/live` on order-service via `ws` (noServer mode); gateway proxies the HTTP upgrade with its own JWT verification and identity-header minting; in-process `liveBus` (Node EventEmitter) fans status changes to every connected client; saga writers emit AFTER the DB tx commits | Customers see "your order is preparing" without polling. The Redis-pub/sub multi-replica swap path is documented in `events/live-bus.ts` |
 
-**Test coverage:** 258 unit tests across all services (prisma + amqplib mocked, no DB / broker needed). `npm test` in each directory.
+**Test coverage:** 380+ unit tests across all services (prisma + amqplib + ws + http mocked). `npm test` in each directory.
 
 ---
 

@@ -31,6 +31,10 @@ model Restaurant {
   rating     Float               @default(0)
   ratingSum  Int                 @default(0)
   ratingCount Int                @default(0)
+  // lat/lng used by delivery-service to pick the nearest online driver.
+  // Nullable so a freshly-created restaurant can defer geocoding.
+  lat        Float?
+  lng        Float?
   isOpen     Boolean             @default(true)
   createdAt  DateTime            @default(now())
   updatedAt  DateTime            @updatedAt

@@ -1,11 +1,16 @@
 // input validation contracts — single source of truth for shapes coming over HTTP
 import { z } from 'zod'
 
+const latitude = z.number().gte(-90).lte(90)
+const longitude = z.number().gte(-180).lte(180)
+
 export const createRestaurantSchema = z.object({
   ownerId: z.number().int().positive(),
   name: z.string().min(1),
   address: z.string().min(1),
   cuisine: z.string().min(1).optional(),
+  lat: latitude.optional(),
+  lng: longitude.optional(),
   isOpen: z.boolean().optional(),
 })
 
@@ -13,6 +18,8 @@ export const updateRestaurantSchema = z.object({
   name: z.string().min(1).optional(),
   address: z.string().min(1).optional(),
   cuisine: z.string().min(1).nullable().optional(),
+  lat: latitude.nullable().optional(),
+  lng: longitude.nullable().optional(),
   isOpen: z.boolean().optional(),
 })
 

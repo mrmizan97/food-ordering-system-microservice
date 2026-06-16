@@ -6,5 +6,6 @@
   "/orders": "http://order-service:4003",
   "/cart": "http://order-service:4003",
   "/notifications": "http://notification-service:4005",
-  "/drivers": "http://delivery-service:4006"
+  "/drivers": "http://delivery-service:4006",
+  "/assignments": "http://delivery-service:4006"
 }

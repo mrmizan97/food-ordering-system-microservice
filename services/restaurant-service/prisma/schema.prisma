@@ -22,10 +22,15 @@ model Restaurant {
   // Block B — single cuisine label per restaurant (Italian, Bengali, Thai...).
   // Free-text rather than an enum so a new cuisine never needs a migration.
   cuisine    String?
-  // Block B — aggregate rating displayed on browse. Read-write: written by
-  // Block G's rating-submission flow (denormalised so /restaurants list queries
-  // don't have to JOIN against order-service). 0 means "no ratings yet".
+  // Block B/G — aggregate rating displayed on browse. Denormalised so /restaurants
+  // list queries don't have to JOIN against order-service. 0 means "no ratings yet".
+  // The running average is maintained by block G's order.rated consumer: every
+  // event adds restaurantRating to ratingSum, increments ratingCount, and writes
+  // rating = sum / count back. Storing sum + count separately (rather than just
+  // rating + count) keeps the recomputation a straight UPDATE with no read.
   rating     Float               @default(0)
+  ratingSum  Int                 @default(0)
+  ratingCount Int                @default(0)
   isOpen     Boolean             @default(true)
   createdAt  DateTime            @default(now())
   updatedAt  DateTime            @updatedAt
@@ -53,6 +58,15 @@ model MenuItemCategory {
 
   @@unique([restaurantId, name])
   @@index([restaurantId])
+}
+
+// Block G — idempotent consumer ledger, same shape as in the other services.
+// Every inbound eventId is recorded BEFORE the side effect runs. A duplicate
+// redelivery hits the PK and the handler exits early.
+model ProcessedEvent {
+  eventId     String   @id
+  type        String
+  processedAt DateTime @default(now())
 }
 
 model MenuItem {

@@ -22,6 +22,17 @@ export const httpRequestDuration = new Histogram({
   registers: [registry],
 })
 
+// Block G — async event-handler latency, mirrored from order-service so the
+// RED dashboard picks up the order.rated consumer the same way it sees the
+// saga consumer.
+export const eventProcessingDuration = new Histogram({
+  name: 'event_processing_duration_seconds',
+  help: 'AMQP event handler duration in seconds, outcome=success|failure',
+  labelNames: ['event', 'outcome'],
+  buckets: [0.001, 0.01, 0.05, 0.1, 0.5, 1, 5, 10],
+  registers: [registry],
+})
+
 export function httpMetricsMiddleware(req: Request, res: Response, next: NextFunction): void {
   if (req.path === '/metrics') return next()
   const endTimer = httpRequestDuration.startTimer()

@@ -6,6 +6,9 @@ const schema = z.object({
   PORT: z.coerce.number().int().positive().default(4002),
   DATABASE_URL: z.string().url(),
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+  // Block G — optional: if absent, the service still serves HTTP, it just won't
+  // recompute rating aggregates until the broker comes up.
+  RABBITMQ_URL: z.string().url().optional(),
 })
 
 const parsed = schema.safeParse(process.env)

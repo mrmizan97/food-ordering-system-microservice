@@ -4,12 +4,14 @@ import { correlationId } from './middlewares/correlation-id'
 import { errorHandler } from './middlewares/error-handler'
 import { prisma } from './config/db'
 import { paymentsRouter } from './routes/payments.routes'
+import { httpMetricsMiddleware, metricsHandler } from './observability/metrics'
 
 export function createApp() {
   const app = express()
 
   app.use(express.json())
   app.use(correlationId)
+  app.use(httpMetricsMiddleware)
 
   app.get('/health', async (_req, res) => {
     try {
@@ -19,6 +21,8 @@ export function createApp() {
       res.status(503).json({ status: 'degraded', service: 'payment-service', db: 'down' })
     }
   })
+
+  app.get('/metrics', metricsHandler)
 
   app.use('/payments', paymentsRouter)
 

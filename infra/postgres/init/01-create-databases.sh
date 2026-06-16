@@ -10,4 +10,5 @@ psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" <<-E
     CREATE DATABASE foodrush_orders;
     CREATE DATABASE foodrush_payments;
     CREATE DATABASE foodrush_notifications;
+    CREATE DATABASE foodrush_delivery;
 EOSQL

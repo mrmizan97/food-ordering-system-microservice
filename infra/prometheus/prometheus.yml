@@ -38,6 +38,10 @@ scrape_configs:
     static_configs:
       - targets: ['notification-service:4005']
 
+  - job_name: delivery-service
+    static_configs:
+      - targets: ['delivery-service:4006']
+
   # Prometheus scrapes itself so we can see scrape health (up{} per target).
   - job_name: prometheus
     static_configs:

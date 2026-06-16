@@ -8,7 +8,7 @@ import { env } from './config/env'
 import { prisma } from './config/db'
 import { close as closeEvents, connect as connectEvents } from './events/connection'
 import { startConsumer } from './events/consumer'
-import { handlePaymentEvent } from './events/handlers'
+import { handleDeliveryEvent, handlePaymentEvent } from './events/handlers'
 import { startOutboxRelay, stopOutboxRelay } from './events/relay'
 import { log } from './observability/logger'
 
@@ -28,6 +28,13 @@ if (env.RABBITMQ_URL) {
         queue: 'order-service.events',
         routingKeys: ['payment.succeeded', 'payment.failed'],
         handler: handlePaymentEvent,
+      })
+      // Block E — separate queue for delivery events so the saga handler stays
+      // focused on payment.* and the two queues can be scaled independently.
+      await startConsumer({
+        queue: 'order-service.delivery-events',
+        routingKeys: ['delivery.picked_up', 'delivery.delivered', 'delivery.unassigned'],
+        handler: handleDeliveryEvent,
       })
       // Phase 9 — drain the OutboxEvent table. Polling; LISTEN/NOTIFY is the prod swap.
       startOutboxRelay()

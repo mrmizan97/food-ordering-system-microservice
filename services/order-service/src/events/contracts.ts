@@ -52,4 +52,30 @@ export type OrderRated = {
   }
 }
 
-export type DomainEvent = OrderCreated | PaymentSucceeded | PaymentFailed | OrderConfirmed | OrderRated
+// Block E — emitted by delivery-service. order-service consumes them to drive
+// the OUT_FOR_DELIVERY and DELIVERED transitions, and to cancel orders the
+// cascade gave up on.
+export type DeliveryPickedUp = {
+  type: 'delivery.picked_up'
+  payload: { assignmentId: number; orderId: number; driverId: number }
+}
+
+export type DeliveryDelivered = {
+  type: 'delivery.delivered'
+  payload: { assignmentId: number; orderId: number; driverId: number }
+}
+
+export type DeliveryUnassigned = {
+  type: 'delivery.unassigned'
+  payload: { orderId: number; reason: string }
+}
+
+export type DomainEvent =
+  | OrderCreated
+  | PaymentSucceeded
+  | PaymentFailed
+  | OrderConfirmed
+  | OrderRated
+  | DeliveryPickedUp
+  | DeliveryDelivered
+  | DeliveryUnassigned

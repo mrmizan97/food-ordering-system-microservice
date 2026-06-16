@@ -312,6 +312,40 @@ export const ordersService = {
     }
   },
 
+  // Block E — saga consumer for delivery.picked_up + delivery.delivered.
+  // The state machine still enforces legality (READY_FOR_PICKUP → OUT_FOR_DELIVERY,
+  // OUT_FOR_DELIVERY → DELIVERED); a delivery event that arrives out of order
+  // throws Conflict and the handler swallows it.
+  async advanceFromDeliveryEvent(
+    id: number,
+    next: OrderStatus,
+    inboundEventType: string,
+    inboundEventId?: string,
+  ) {
+    return prisma.$transaction(async (tx) => {
+      if (inboundEventId) {
+        try {
+          await tx.processedEvent.create({
+            data: { eventId: inboundEventId, type: inboundEventType },
+          })
+        } catch {
+          return null
+        }
+      }
+      const current = await tx.order.findUnique({ where: { id } })
+      if (!current) throw NotFound('order not found')
+      if (current.status === next) return null
+      if (!canTransition(current.status, next)) {
+        throw Conflict(`cannot transition order from ${current.status} to ${next}`)
+      }
+      return tx.order.update({
+        where: { id },
+        data: { status: next },
+        include: { items: true },
+      })
+    })
+  },
+
   /**
    * Phase 9 — saga compensation path. Same idempotent shape as confirmAndAnnounce:
    * record inbound eventId in the same tx as the status transition.

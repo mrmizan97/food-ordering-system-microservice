@@ -136,6 +136,27 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
+  # Block E — new microservice that owns drivers + assignments. Consumes
+  # order.confirmed to pick a nearest-driver and publishes delivery.assigned.
+  delivery-service:
+    build:
+      context: ./services/delivery-service
+    container_name: foodrush-delivery-service
+    environment:
+      PORT: 4006
+      NODE_ENV: production
+      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/foodrush_delivery?schema=public
+      RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672
+      RESTAURANT_SERVICE_URL: http://restaurant-service:4002
+      USER_SERVICE_URL: http://user-service:4001
+      SERVICE_NAME: delivery-service
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    restart: unless-stopped
+
   # Phase 5 — single public entry point. Phase 7 made that literal: the five services
   # publish no host ports anymore, so :4000 is the only way in from outside the network.
   api-gateway:
@@ -156,6 +177,7 @@ services:
       - order-service
       - payment-service
       - notification-service
+      - delivery-service
     restart: unless-stopped
 
   # Phase 17 — observability stack: structured logs via Loki/Promtail/Grafana.

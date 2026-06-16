@@ -7,6 +7,12 @@ import { createNotificationSchema, updateNotificationSchema } from '../schemas/n
 
 export const notificationsRouter = Router()
 
+// Block I — customer-facing feed. Mounted BEFORE /:id so the :id matcher
+// doesn't swallow "/me" or "/:id/read". Read endpoints are scoped to the
+// caller's customerId.
+notificationsRouter.get('/me', asyncHandler(notificationsController.listMine))
+notificationsRouter.post('/:id/read', asyncHandler(notificationsController.markRead))
+
 notificationsRouter.post('/', validateBody(createNotificationSchema), asyncHandler(notificationsController.create))
 notificationsRouter.get('/', asyncHandler(notificationsController.list))
 notificationsRouter.get('/:id', asyncHandler(notificationsController.getById))

@@ -2,6 +2,7 @@
 import type { Request, Response } from 'express'
 import { notificationsService } from '../services/notifications.service'
 import { parseId } from '../utils/parse-id'
+import { caller } from '../utils/caller'
 
 export const notificationsController = {
   async create(req: Request, res: Response) {
@@ -24,5 +25,17 @@ export const notificationsController = {
   async remove(req: Request, res: Response) {
     await notificationsService.remove(parseId(req.params.id))
     res.status(204).end()
+  },
+
+  // Block I — customer-facing feed (GET /notifications/me) and mark-as-read.
+  // Always scoped to the caller; never accepts a customerId in the URL or body.
+  async listMine(req: Request, res: Response) {
+    const c = caller(req)
+    res.json(await notificationsService.listForCustomer(c.id))
+  },
+
+  async markRead(req: Request, res: Response) {
+    const c = caller(req)
+    res.json(await notificationsService.markRead(c.id, parseId(req.params.id)))
   },
 }

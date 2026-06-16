@@ -32,6 +32,15 @@ function recipientFor(event: DomainEvent): string {
   return `order:${event.payload.orderId}`
 }
 
+// Block I — null means "system-scoped, not in any customer's feed". Today only
+// order.created + order.confirmed carry the customerId; payment.* events stay
+// out of the customer feed (they're internal saga signals, not user messages).
+function customerIdFor(event: DomainEvent): number | null {
+  if (event.type === 'order.created') return event.payload.customerId
+  if (event.type === 'order.confirmed') return event.payload.customerId
+  return null
+}
+
 export async function handleEvent(
   event: DomainEvent,
   ctx: ConsumeContext = {},
@@ -52,6 +61,7 @@ export async function handleEvent(
     await tx.notification.create({
       data: {
         type: event.type,
+        customerId: customerIdFor(event),
         recipient: recipientFor(event),
         payload: event.payload as Prisma.InputJsonValue,
       },

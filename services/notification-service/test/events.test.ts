@@ -38,6 +38,7 @@ describe('handleEvent (notification consumer handler)', () => {
     expect(mocked.notification.create).toHaveBeenCalledWith({
       data: {
         type: 'order.created',
+        customerId: 1,
         recipient: 'mizan@test.com',
         payload: {
           orderId: 42,
@@ -50,7 +51,7 @@ describe('handleEvent (notification consumer handler)', () => {
     })
   })
 
-  it('on payment.succeeded → recipient falls back to order:<orderId> (no email on the event)', async () => {
+  it('on payment.succeeded → recipient falls back to order:<orderId>; customerId stays null (system-scoped)', async () => {
     mocked.notification.create.mockResolvedValueOnce({})
     await handleEvent({
       type: 'payment.succeeded',
@@ -59,13 +60,14 @@ describe('handleEvent (notification consumer handler)', () => {
     expect(mocked.notification.create).toHaveBeenCalledWith({
       data: {
         type: 'payment.succeeded',
+        customerId: null,
         recipient: 'order:42',
         payload: { paymentId: 99, orderId: 42, amountCents: 2598 },
       },
     })
   })
 
-  it('on payment.failed → same fallback recipient + payload includes the reason', async () => {
+  it('on payment.failed → same fallback recipient; customerId null (payment events do not address a customer)', async () => {
     mocked.notification.create.mockResolvedValueOnce({})
     await handleEvent({
       type: 'payment.failed',
@@ -74,23 +76,25 @@ describe('handleEvent (notification consumer handler)', () => {
     expect(mocked.notification.create).toHaveBeenCalledWith({
       data: {
         type: 'payment.failed',
+        customerId: null,
         recipient: 'order:42',
         payload: { paymentId: 99, orderId: 42, amountCents: 2598, reason: 'declined' },
       },
     })
   })
 
-  it('Phase 4 — on order.confirmed → recipient is the RESTAURANT (start-cooking message)', async () => {
+  it('on order.confirmed → recipient is the restaurant; customerId carried from the event so the customer sees the row', async () => {
     mocked.notification.create.mockResolvedValueOnce({})
     await handleEvent({
       type: 'order.confirmed',
-      payload: { orderId: 42, restaurantId: 10 },
+      payload: { orderId: 42, restaurantId: 10, customerId: 1 },
     })
     expect(mocked.notification.create).toHaveBeenCalledWith({
       data: {
         type: 'order.confirmed',
+        customerId: 1,
         recipient: 'restaurant:10',
-        payload: { orderId: 42, restaurantId: 10 },
+        payload: { orderId: 42, restaurantId: 10, customerId: 1 },
       },
     })
   })

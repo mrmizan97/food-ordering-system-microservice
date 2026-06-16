@@ -26,9 +26,11 @@ export interface PaymentFailed {
 
 // Phase 4 — emitted by order-service after the saga moves the order to CONFIRMED.
 // We turn it into a Notification row so the restaurant gets a "start cooking" message.
+// Block I — order-service now also includes customerId so the resulting row is
+// scoped to the right customer in the read API.
 export interface OrderConfirmed {
   type: 'order.confirmed'
-  payload: { orderId: number; restaurantId: number }
+  payload: { orderId: number; restaurantId: number; customerId: number }
 }
 
 export type DomainEvent = OrderCreated | PaymentSucceeded | PaymentFailed | OrderConfirmed

@@ -34,4 +34,21 @@ export const notificationsService = {
   remove(id: number) {
     return prisma.notification.delete({ where: { id } })
   },
+
+  // Block I — customer-facing read API. Scoped to the caller's customerId so a
+  // customer can never see another's feed. Unread (readAt = null) bubble to
+  // the top, then within each bucket newest first.
+  listForCustomer(customerId: number) {
+    return prisma.notification.findMany({
+      where: { customerId },
+      orderBy: [{ readAt: 'asc' }, { createdAt: 'desc' }],
+    })
+  },
+
+  async markRead(customerId: number, id: number) {
+    const n = await prisma.notification.findUnique({ where: { id } })
+    if (!n || n.customerId !== customerId) throw NotFound('notification not found')
+    if (n.readAt !== null) return n // already read — idempotent
+    return prisma.notification.update({ where: { id }, data: { readAt: new Date() } })
+  },
 }

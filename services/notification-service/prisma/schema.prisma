@@ -16,13 +16,24 @@ datasource db {
 // `recipient` is the channel target (email/phone). `payload` holds the event data we'd render into a real message.
 // `sentAt` is null until the (fake) email/SMS dispatch happens — keeping it nullable lets us record intent vs. delivery.
 model Notification {
-  id        Int       @id @default(autoincrement())
-  type      String
-  recipient String
-  payload   Json      @default("{}")
-  sentAt    DateTime?
-  createdAt DateTime  @default(now())
-  updatedAt DateTime  @updatedAt
+  id         Int       @id @default(autoincrement())
+  type       String
+  // Block I — customerId is the cross-service ref to user-service.User.id used
+  // to scope the read API (GET /notifications returns only the caller's rows).
+  // Nullable because not every event addresses a customer (order.confirmed
+  // targets a restaurant, not a person).
+  customerId Int?
+  recipient  String
+  payload    Json      @default("{}")
+  // Block I — when the customer hit POST /:id/read. Null = unread. Indexed so
+  // the unread-first sort doesn't fall back to a full-table scan.
+  readAt     DateTime?
+  sentAt     DateTime?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+
+  @@index([customerId, readAt])
+  @@index([customerId, createdAt])
 }
 
 // Phase 9 — idempotent consumer ledger. Without this, a redelivered event would

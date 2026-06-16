@@ -1,0 +1,94 @@
+// Prisma schema for the delivery-service.
+// Owns drivers + assignments. userId / orderId / restaurantId are cross-service
+// refs into other services' DBs — stored as plain ints, no FK constraint.
+
+generator client {
+  provider      = "prisma-client-js"
+  binaryTargets = ["native", "linux-musl-openssl-3.0.x"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// A driver row is created on first POST /drivers/online; we don't pre-seed.
+// userId is unique so the same DELIVERY_AGENT user can't end up with two
+// driver records.
+model Driver {
+  id          Int          @id @default(autoincrement())
+  userId      Int          @unique
+  status      DriverStatus @default(OFFLINE)
+  lat         Float?
+  lng         Float?
+  ratingSum   Int          @default(0)
+  ratingCount Int          @default(0)
+  rating      Float        @default(0)
+  assignments Assignment[]
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+
+  @@index([status])
+}
+
+enum DriverStatus {
+  OFFLINE
+  ONLINE
+  ASSIGNED       // received an offer, not yet accepted
+  PICKING_UP     // accepted, en route to restaurant
+  DELIVERING     // picked up, en route to customer
+}
+
+// One Assignment per (orderId, driverId) attempt — declines / expiries leave
+// the row in place so we can audit who said no, and the next-driver lookup
+// skips drivers who already saw an offer for this order.
+model Assignment {
+  id              Int             @id @default(autoincrement())
+  orderId         Int
+  driverId        Int
+  driver          Driver          @relation(fields: [driverId], references: [id])
+  restaurantId    Int
+  restaurantLat   Float?
+  restaurantLng   Float?
+  customerLat     Float?
+  customerLng     Float?
+  state           AssignmentState @default(OFFERED)
+  offeredAt       DateTime        @default(now())
+  respondedAt     DateTime?
+  pickedUpAt      DateTime?
+  deliveredAt     DateTime?
+
+  @@unique([orderId, driverId])
+  @@index([orderId])
+  @@index([driverId, state])
+}
+
+enum AssignmentState {
+  OFFERED
+  ACCEPTED
+  DECLINED
+  EXPIRED
+  PICKED_UP
+  DELIVERED
+}
+
+model ProcessedEvent {
+  eventId     String   @id
+  type        String
+  processedAt DateTime @default(now())
+}
+
+// Same transactional outbox we use in order-service + payment-service.
+model OutboxEvent {
+  id        Int       @id @default(autoincrement())
+  eventId   String    @unique
+  type      String
+  payload   Json
+  requestId String?
+  createdAt DateTime  @default(now())
+  sentAt    DateTime?
+  attempts  Int       @default(0)
+  lastError String?
+
+  @@index([sentAt, createdAt])
+}
